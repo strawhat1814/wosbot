@@ -9,6 +9,7 @@ import java.time.Duration;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.fail;
 import static org.junit.jupiter.api.Assertions.assertNull;
@@ -41,6 +42,35 @@ class MuMuManagerProcessTest {
                 childProcess("failed", tempDir.resolve("failed.pid")), Duration.ofSeconds(5));
 
         assertFalse(running);
+    }
+
+    @Test
+    void acceptsModernInfoJsonWhenProcessStarted() {
+        assertTrue(MuMuEmulatorInstance.isRunningOutput("""
+                {
+                  "index": "2",
+                  "is_process_started": true,
+                  "player_state": "start_finished"
+                }
+                """));
+    }
+
+    @Test
+    void rejectsModernInfoJsonWhenProcessStopped() {
+        assertFalse(MuMuEmulatorInstance.isRunningOutput("""
+                {
+                  "index": "2",
+                  "is_process_started": false,
+                  "is_android_started": false
+                }
+                """));
+    }
+
+    @Test
+    void parsesControlErrCode() {
+        assertEquals(0, MuMuEmulatorInstance.parseErrCode("{\"errcode\": 0, \"errmsg\": \"\"}"));
+        assertEquals(-2, MuMuEmulatorInstance.parseErrCode("{\"errcode\":-2,\"errmsg\":\"fail\"}"));
+        assertNull(MuMuEmulatorInstance.parseErrCode("no json here"));
     }
 
     @Test
