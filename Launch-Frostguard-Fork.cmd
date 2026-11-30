@@ -3,7 +3,7 @@ rem Telegram /launch and non-interactive fork start.
 rem Do not kill the Telegram watcher from this script.
 cd /d "%~dp0"
 
-set "FG_WS=C:\Users\tacki\.frostguard\workspaces\nightly\default-repaired"
+set "FG_WS=C:\Users\Panagiotis\.frostguard\workspaces\nightly\default"
 set "FROSTGUARD_WORKSPACE=%FG_WS%"
 set "FROSTGUARD_CHANNEL=nightly"
 
@@ -14,8 +14,8 @@ if not errorlevel 1 (
 )
 
 rem Do not pass frostguard.watcher.launcher here: the Nightly path has spaces and
-rem javafx:run splits it into a fake main class. Watcher is started separately;
-rem TelegramWatcherLauncher falls back to workspace / source launcher.
+rem javafx:run splits it into a fake main class. Watcher is started by
+rem "Start Frostguard FROM FORK.cmd" (or Start-Frostguard-Fork-Watcher.cmd).
 call mvnw.cmd javafx:run ^
   "-Dfrostguard.run.workspace=%FG_WS%" ^
   "-Dfrostguard.run.channel=nightly" ^
