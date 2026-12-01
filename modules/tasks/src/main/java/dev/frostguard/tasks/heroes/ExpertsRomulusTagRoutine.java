@@ -9,7 +9,7 @@ import dev.frostguard.api.domain.PointData;
 import dev.frostguard.api.domain.AccountDescriptor;
 import dev.frostguard.engine.schedule.DelayedTask;
 import dev.frostguard.engine.schedule.LaunchPoint;
-import dev.frostguard.engine.nav.SearchConfigConstants;
+import dev.frostguard.engine.nav.SidebarDestination;
 import dev.frostguard.engine.helper.TemplateSearchHelper;
 
 import java.time.LocalDateTime;
@@ -32,8 +32,7 @@ import java.time.LocalDateTime;
  * <b>Navigation Path:</b>
  * <ol>
  * <li>Home screen</li>
- * <li>Left menu (City section)</li>
- * <li>Research Center shortcut</li>
+ * <li>City sidebar Research Center via row Go</li>
  * <li>Tap Infirmary to move camera</li>
  * <li>Romulus icon becomes visible above Enlistment Office</li>
  * <li>Tap claim button</li>
@@ -92,7 +91,7 @@ public class ExpertsRomulusTagRoutine extends DelayedTask {
             new PointData(507, 459));
 
     /**
-     * Retry delay in minutes when navigation fails (Research Center not found).
+     * Retry delay in minutes when Research Center sidebar navigation fails.
      */
     private static final int NAVIGATION_RETRY_MINUTES = 10;
 
@@ -130,9 +129,9 @@ public class ExpertsRomulusTagRoutine extends DelayedTask {
     // ========================================================================
 
     /**
-     * This task requires starting from the HOME screen to access left menu.
-     * 
-     * @return HOME - ensures reliable navigation to Research Center shortcut
+     * This task requires starting from the HOME screen for City sidebar navigation.
+     *
+     * @return HOME - ensures reliable Research Center Go navigation
      */
     @Override
     protected LaunchPoint getRequiredStartLocation() {
@@ -183,51 +182,39 @@ public class ExpertsRomulusTagRoutine extends DelayedTask {
 
     /**
      * Navigates camera to show Romulus icon above Enlistment Office.
-     * 
+     *
      * <p>
      * <b>Navigation Steps:</b>
      * <ol>
-     * <li>Open left menu (City section)</li>
-     * <li>Search for Research Center shortcut</li>
-     * <li>Tap Research Center to open city view</li>
+     * <li>Reach Research Center through the City sidebar Go action</li>
      * <li>Tap Infirmary to move camera</li>
      * <li>Romulus icon becomes visible above nearby Enlistment Office</li>
      * </ol>
-     * 
+     *
+     * <p>
+     * Uses {@link SidebarDestination#RESEARCH_CENTER} so the row Go control pans
+     * the city camera. Tapping only the Research Center icon left the camera on
+     * the wrong framing and made the later Infirmary tap miss Romulus.
+     *
      * <p>
      * <b>Camera Movement:</b> The Enlistment Office is not directly visible
      * from the Research Center view. Tapping the Infirmary building moves the
      * game camera to that area, which brings the Enlistment Office (and Romulus
      * icon above it) into view.
-     * 
-     * @return true if navigation succeeded, false if Research Center not found
+     *
+     * @return true if navigation succeeded, false if Research Center was not reached
      */
     private boolean navigateToRomulusIcon() {
-        logDebug("Navigating camera to Romulus icon via Infirmary");
+        logDebug("Navigating camera to Romulus icon via Research Center then Infirmary");
 
-        // Open left menu on city section
-        marchHelper.openLeftMenuCitySection(true);
-
-        // Search for Research Center shortcut
-        ImageSearchResultData researchCenter = templateSearchHelper.locatePattern(
-                TemplatesEnum.GAME_HOME_SHORTCUTS_RESEARCH_CENTER,
-                SearchConfigConstants.DEFAULT_SINGLE);
-
-        if (!researchCenter.isFound()) {
-            logWarning("Research Center shortcut not found in left menu");
+        if (!navigationHelper.navigateToSidebarDestination(SidebarDestination.RESEARCH_CENTER)) {
+            logWarning("Research Center sidebar destination not reached");
             rescheduleForNavigationRetry();
-            marchHelper.closeLeftMenu();
             return false;
         }
 
-        logDebug("Opening Research Center view");
-        tapInside(researchCenter);
-        sleepTask(500); // Wait for city view to load
-
         logDebug("Tapping Infirmary to move camera");
-        tapInside(
-                INFIRMARY_TAP_AREA.topLeft(),
-                INFIRMARY_TAP_AREA.bottomRight());
+        tapInside(INFIRMARY_TAP_AREA);
         sleepTask(500); // Wait for camera movement to complete
 
         return true;
@@ -302,8 +289,8 @@ public class ExpertsRomulusTagRoutine extends DelayedTask {
      * Reschedules the task for navigation retry (10 minutes).
      * 
      * <p>
-     * Used when Research Center shortcut is not found in left menu.
-     * This typically indicates a temporary UI issue or left menu not loaded yet.
+     * Used when Research Center sidebar navigation fails.
+     * This typically indicates a temporary UI issue or City sidebar not ready yet.
      */
     private void rescheduleForNavigationRetry() {
         LocalDateTime retryTime = LocalDateTime.now().plusMinutes(NAVIGATION_RETRY_MINUTES);
