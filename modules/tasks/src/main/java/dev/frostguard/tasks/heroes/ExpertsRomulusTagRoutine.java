@@ -88,8 +88,8 @@ public class ExpertsRomulusTagRoutine extends DelayedTask {
      * which makes the nearby Enlistment Office (and Romulus icon) visible.
      */
     private static final AreaData INFIRMARY_TAP_AREA = new AreaData(
-            new PointData(488, 410),
-            new PointData(550, 450));
+            new PointData(421, 373),
+            new PointData(507, 459));
 
     /**
      * Retry delay in minutes when navigation fails (Research Center not found).
