@@ -28,7 +28,7 @@ public final class SharedLoginHandshakeSession {
     }
 
     private final SharedLoginPair pair;
-    private final Instant startedAt = Instant.now();
+    private Instant startedAt = Instant.now();
 
     private Phase phase = Phase.WAITING_PEER;
     private int attempt;
@@ -48,6 +48,12 @@ public final class SharedLoginHandshakeSession {
         this.pair = Objects.requireNonNull(pair, "pair");
     }
 
+    /** Test hook: pretend the session began earlier so expiry paths can be asserted. */
+    synchronized void backdateStartedAtForTest(Duration ago) {
+        Objects.requireNonNull(ago, "ago");
+        startedAt = Instant.now().minus(ago);
+    }
+
     public SharedLoginPair pair() {
         return pair;
     }
@@ -58,6 +64,20 @@ public final class SharedLoginHandshakeSession {
 
     public synchronized boolean isTerminal() {
         return phase == Phase.DONE || phase == Phase.FAILED;
+    }
+
+    /**
+     * True when the coordinator should discard this session and open a fresh one.
+     * Covers formal terminal states plus abandoned clocks: after a queue stop /
+     * /startbot gap a WAITING_PEER session can sit past the peer-wait window
+     * without ever calling {@link #next}, so reuse would fail immediately.
+     */
+    public synchronized boolean shouldReplace() {
+        if (isTerminal() || timedOut()) {
+            return true;
+        }
+        return phase == Phase.WAITING_PEER
+                && Instant.now().isAfter(startedAt.plus(PEER_WAIT_TIMEOUT));
     }
 
     public synchronized boolean isFailed() {
