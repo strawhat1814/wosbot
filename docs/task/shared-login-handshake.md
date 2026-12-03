@@ -47,9 +47,9 @@ character. While waiting for a missing peer, Initialize re-requests the peer
 join about every 20 seconds. Those kicks must not preempt an already-running
 Initialize on the peer — equal-priority force-run used to thrash both sides so
 neither stored observations and both looped on "Waiting for peer".
-Abandoned coordinator sessions (queue stop / /startbot gap past the peer-wait
-window) are replaced on the next join instead of failing immediately on a stale
-clock.
+Abandoned coordinator sessions are dropped on a complete queue stop and are
+also replaced on the next join if a WAITING_PEER clock already expired, so a
+stop/start gap cannot fail peer-wait immediately on a stale session.
 
 Once the pair gate is ready, later Initialize runs (before other tasks) only
 verify the owned character and skip the handshake. Peer kicks are ignored while
