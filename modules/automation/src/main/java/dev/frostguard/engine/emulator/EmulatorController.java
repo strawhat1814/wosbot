@@ -146,6 +146,7 @@ public class EmulatorController {
         emulatorLaunchLock.lock();
         try {
             LOG.info("{} acquired emulator launch lock (dev {})", label(i), i);
+            closeUnslottedRunningEmulators(i);
             backend.launchEmulator(i);
 
             long delayMs = readLaunchDelayMs();
@@ -160,6 +161,66 @@ public class EmulatorController {
         } finally {
             emulatorLaunchLock.unlock();
             LOG.info("{} released emulator launch lock (dev {})", label(i), i);
+        }
+    }
+
+    /**
+     * Safety net for CLOSE_EMULATOR mode: before booting {@code launchingIndex}, shut down any
+     * enabled-profile emulator that is still physically running but does not currently hold a
+     * slot. Prevents cooldown/slot-yield leaks from exceeding {@code maxSlots} clients.
+     */
+    private void closeUnslottedRunningEmulators(String launchingIndex) {
+        if (!closesEmulatorWhenIdle()) {
+            return;
+        }
+        Set<String> protectedIndexes = new HashSet<>();
+        lock.lock();
+        try {
+            protectedIndexes.addAll(dev2thread.keySet());
+        } finally {
+            lock.unlock();
+        }
+        if (launchingIndex != null && !launchingIndex.isBlank()) {
+            protectedIndexes.add(launchingIndex.trim());
+        }
+
+        for (AccountDescriptor account : ProfileService.obtain().fetchAllAccounts()) {
+            if (account == null || !Boolean.TRUE.equals(account.getEnabled())) {
+                continue;
+            }
+            String idx = account.getEmulatorNumber();
+            if (idx == null || idx.isBlank()) {
+                continue;
+            }
+            String trimmed = idx.trim();
+            if (protectedIndexes.contains(trimmed)) {
+                continue;
+            }
+            try {
+                if (!backend.isRunning(trimmed)) {
+                    continue;
+                }
+                LOG.warn("Closing unslotted running emulator {} before launching {}",
+                        trimmed, launchingIndex);
+                backend.closeEmulator(trimmed);
+                backend.invalidateAllCaches(trimmed);
+            } catch (RuntimeException ex) {
+                LOG.warn("Could not close unslotted emulator {}: {}", trimmed, ex.getMessage());
+            }
+        }
+    }
+
+    private boolean closesEmulatorWhenIdle() {
+        try {
+            Map<String, String> cfg = ConfigService.obtain().loadGlobalSettings();
+            String raw = cfg == null
+                    ? ConfigurationKeyEnum.IDLE_BEHAVIOR_STRING.getDefaultValue()
+                    : cfg.getOrDefault(ConfigurationKeyEnum.IDLE_BEHAVIOR_STRING.name(),
+                            ConfigurationKeyEnum.IDLE_BEHAVIOR_STRING.getDefaultValue());
+            return IdleBehaviorEnum.fromString(raw) == IdleBehaviorEnum.CLOSE_EMULATOR;
+        } catch (RuntimeException ex) {
+            LOG.debug("Could not resolve idle behavior for launch orphan sweep: {}", ex.getMessage());
+            return true;
         }
     }
 

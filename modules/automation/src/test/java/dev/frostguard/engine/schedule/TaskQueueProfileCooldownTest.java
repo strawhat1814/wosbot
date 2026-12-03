@@ -250,6 +250,7 @@ class TaskQueueProfileCooldownTest {
                 "release",
                 "acquire",
                 "execute:INITIALIZE",
+                "close",
                 "release"), queue.events);
         assertEquals(List.of(
                 TpDailyTaskEnum.DUMMY_TASK,
@@ -334,6 +335,11 @@ class TaskQueueProfileCooldownTest {
         }
 
         @Override
+        protected void closeEmulatorWhenYieldingSlot(DelayedTask task) {
+            events.add("close");
+        }
+
+        @Override
         DelayedTask createIdleWakeInitializeTask() {
             initializeCreationCount++;
             return new RecordingTask(getProfile(), TpDailyTaskEnum.INITIALIZE, LocalDateTime.now());
@@ -379,6 +385,11 @@ class TaskQueueProfileCooldownTest {
         protected boolean stopBlockedGameProcess(DelayedTask task) {
             gameStopCount++;
             return true;
+        }
+
+        @Override
+        protected void closeEmulatorWhenYieldingSlot(DelayedTask task) {
+            // Unit tests do not attach a live emulator bridge.
         }
 
         @Override

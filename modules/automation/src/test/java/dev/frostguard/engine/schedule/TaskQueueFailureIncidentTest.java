@@ -190,6 +190,11 @@ class TaskQueueFailureIncidentTest {
         }
 
         @Override
+        protected void closeEmulatorWhenYieldingSlot(DelayedTask task) {
+            // Unit tests do not attach a live emulator bridge.
+        }
+
+        @Override
         protected void releaseEmulatorSlotLease() {
             slotReleaseCount++;
         }

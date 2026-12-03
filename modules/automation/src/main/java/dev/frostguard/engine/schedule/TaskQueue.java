@@ -568,6 +568,7 @@ public class TaskQueue {
             deferFailedIdleWakeInitialize(initialize);
             if (!requiresSlotAcquisition(sessionOrigin)) {
                 try {
+                    closeEmulatorWhenYieldingSlot(initialize);
                     releaseActiveSlotLease();
                 } catch (RuntimeException ex) {
                     emitWarn("Could not release slot after failed idle wake Initialize: " + ex.getMessage());
@@ -1076,11 +1077,46 @@ public class TaskQueue {
 
     protected boolean releaseBlockedProfileSlot(DelayedTask task) {
         try {
+            // Cooldown used to stop the game and free the logical slot while leaving MuMu
+            // running. With CLOSE_EMULATOR + max concurrent slots that leaks physical clients
+            // (next profile launches while the cooled-down one stays open).
+            closeEmulatorWhenYieldingSlot(task);
             releaseActiveSlotLease();
             return true;
         } catch (RuntimeException ex) {
             emitWarnTask(task, "Could not release emulator slot for cooldown: " + ex.getMessage());
             return false;
+        }
+    }
+
+    /**
+     * Closes this profile's emulator before yielding a slot when idle policy is
+     * {@link IdleBehaviorEnum#CLOSE_EMULATOR} and no enabled peer shares the device.
+     */
+    protected void closeEmulatorWhenYieldingSlot(DelayedTask task) {
+        if (resolveIdleBehavior() != IdleBehaviorEnum.CLOSE_EMULATOR) {
+            return;
+        }
+        if (hasEnabledSiblingOnSameEmulator()) {
+            return;
+        }
+        String emulatorNumber = profile.getEmulatorNumber();
+        if (emulatorNumber == null || emulatorNumber.isBlank()) {
+            return;
+        }
+        try {
+            deviceBridge.closeEmulator(emulatorNumber);
+            if (task != null) {
+                emitInfoTask(task, "Closed emulator before yielding slot");
+            } else {
+                emitInfo("Closed emulator before yielding slot");
+            }
+        } catch (RuntimeException ex) {
+            if (task != null) {
+                emitWarnTask(task, "Could not close emulator before yielding slot: " + ex.getMessage());
+            } else {
+                emitWarn("Could not close emulator before yielding slot: " + ex.getMessage());
+            }
         }
     }
 
@@ -1095,7 +1131,8 @@ public class TaskQueue {
 
     static void applyProfileCooldown(DelayedTask task, TaskQueueStatusData status, LocalDateTime retryAt) {
         task.setRecurring(true);
-        task.reschedule(retryAt);
+        // Cooldown retry times are absolute operator/recovery targets — do not soft-jitter them.
+        task.rescheduleExact(retryAt);
         status.setDelayUntil(retryAt);
         status.setPaused(true);
     }
