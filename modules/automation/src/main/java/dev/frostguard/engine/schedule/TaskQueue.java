@@ -28,6 +28,7 @@ import dev.frostguard.api.domain.ActionRequiredIncidentReport;
 import dev.frostguard.api.domain.TaskFailureReport;
 import dev.frostguard.api.domain.ImageSearchResultData;
 import dev.frostguard.api.domain.ProfileStatusData;
+import dev.frostguard.api.domain.RawImageData;
 import dev.frostguard.api.domain.TaskQueueStatusData;
 import dev.frostguard.api.domain.TaskStateData;
 import dev.frostguard.engine.emulator.EmulatorController;
@@ -452,6 +453,46 @@ public class TaskQueue {
         st.setScheduled(true); st.setExecuting(false);
         st.setLastExecutionTime(LocalDateTime.now()); st.setNextExecutionTime(ref.getScheduled());
         TaskManagementService.shared().recordTaskState(profile.getId(), st);
+
+        // Interrupt lower/equal-priority active work for a true force-run, but never
+        // preempt the same task kind. Shared-login peer kicks call runNow(INITIALIZE)
+        // while the peer is already handshaking; same-kind preemption thrash-loops
+        // both sides on "Waiting for peer".
+        ExecutionContext ctx = runningContext;
+        if (ctx != null) {
+            if (ctx.getTask().getTpTask() == kind) {
+                emitInfo("Forced " + kind.getName() + " already running; left in place");
+                return;
+            }
+            int runningRank = rankingStrategy.getPriority(ctx.getTask());
+            int incomingRank = rankingStrategy.getPriority(ref);
+            if (runningRank <= incomingRank) {
+                emitWarn("Interrupting " + ctx.getTask().getTaskName()
+                        + " for forced " + kind.getName());
+                final TpDailyTaskEnum forced = kind;
+                ctx.preempt(new PreemptionRule() {
+                    @Override
+                    public boolean shouldPreempt(EmulatorController controller,
+                                                 AccountDescriptor account,
+                                                 RawImageData frame) {
+                        return false;
+                    }
+
+                    @Override
+                    public TpDailyTaskEnum getTaskToExecute() {
+                        return forced;
+                    }
+
+                    @Override
+                    public String getRuleName() {
+                        return "ForceRun:" + forced.getName();
+                    }
+                });
+            } else {
+                emitInfo("Forced " + kind.getName() + " queued; waiting for higher-priority "
+                        + ctx.getTask().getTaskName() + " to finish");
+            }
+        }
     }
 
     // ========================================================================
@@ -1184,6 +1225,15 @@ public class TaskQueue {
         }
         SharedLoginPairGate.markPending(pair.get());
         SharedLoginRecovery.begin(pair.get());
+        // Peer kicks must not restart an in-flight Initialize handshake. Both sides
+        // re-request join every ~20s while waiting; preempting equal-priority
+        // Initialize made A/B thrash and never store observations in one session.
+        if (isExecutingTask(TpDailyTaskEnum.INITIALIZE)) {
+            emitInfo("Joining shared login handshake (" + reason
+                    + "); Initialize already running — not interrupting");
+            resume();
+            return;
+        }
         emitInfo("Joining shared login handshake (" + reason + "); farming blocked until ready");
         forceInitialInitialize = true;
         runNow(TpDailyTaskEnum.INITIALIZE, false);
@@ -1193,6 +1243,15 @@ public class TaskQueue {
             context.cancel();
         }
         resume();
+    }
+
+    /** Test hook: bind a running task so peer-join / runNow preemption can be asserted. */
+    void bindRunningTaskForTest(DelayedTask task) {
+        if (task == null) {
+            runningContext = null;
+            return;
+        }
+        runningContext = new ExecutionContext(task);
     }
 
     private void requestPeerSharedLoginHandshake(SharedLoginPair pair, String reason) {

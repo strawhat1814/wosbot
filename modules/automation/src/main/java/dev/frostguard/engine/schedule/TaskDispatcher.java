@@ -10,6 +10,7 @@ import dev.frostguard.engine.listener.StaminaChangeListener;
 import dev.frostguard.engine.schedule.preempt.PreemptionListener;
 import dev.frostguard.engine.schedule.preempt.PreemptionRule;
 import dev.frostguard.engine.service.*;
+import dev.frostguard.engine.sharedlogin.SharedLoginHandshakeCoordinator;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -185,6 +186,9 @@ public class TaskDispatcher implements PreemptionListener, StaminaChangeListener
 
         StopAllResult outcome = new StopAllResult(List.copyOf(results));
         if (outcome.complete()) {
+            // Drop in-flight handshake clocks so the next /startbot cannot reuse a
+            // WAITING_PEER session abandoned mid-shutdown and fail peer-wait immediately.
+            SharedLoginHandshakeCoordinator.shared().clear();
             log.info("All {} queue worker(s) terminated", results.size());
         } else {
             log.error("Queue shutdown incomplete; retaining {} live queue(s): {}",

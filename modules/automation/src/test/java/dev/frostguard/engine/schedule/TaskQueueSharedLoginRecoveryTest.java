@@ -123,6 +123,61 @@ class TaskQueueSharedLoginRecoveryTest {
         assertTrue(SharedLoginPairGate.allowsAutomation(loadedSecond));
     }
 
+    @Test
+    void joinDoesNotPreemptAlreadyRunningInitialize() {
+        AccountDescriptor first = new AccountDescriptor(
+                null, "Kick A " + UUID.randomUUID(), "23", true, 50L, 30L,
+                null, "CharOne", null, null, null);
+        AccountDescriptor second = new AccountDescriptor(
+                null, "Kick B " + UUID.randomUUID(), "24", true, 50L, 30L,
+                null, "CharTwo", null, null, null);
+        assertTrue(ProfileService.obtain().createAccount(first));
+        assertTrue(ProfileService.obtain().createAccount(second));
+        first.setSharedLoginPeerProfileId(second.getId());
+        second.setSharedLoginPeerProfileId(first.getId());
+        assertTrue(ProfileService.obtain().persistAccount(first));
+        assertTrue(ProfileService.obtain().persistAccount(second));
+
+        AccountDescriptor loadedSecond = ProfileService.obtain().fetchAllAccounts().stream()
+                .filter(account -> second.getId().equals(account.getId()))
+                .findFirst()
+                .orElseThrow();
+
+        TaskQueue queue = new TaskQueue(loadedSecond);
+        DelayedTask runningInit = DelayedTaskRegistry.create(TpDailyTaskEnum.INITIALIZE, loadedSecond);
+        queue.bindRunningTaskForTest(runningInit);
+        assertTrue(queue.isExecutingTask(TpDailyTaskEnum.INITIALIZE));
+
+        queue.joinSharedLoginHandshake("unit-test peer kick while Initialize running");
+
+        assertTrue(queue.isExecutingTask(TpDailyTaskEnum.INITIALIZE),
+                "peer kick must leave the in-flight Initialize handshake running");
+        assertFalse(runningInit.isPreemptionTriggeredForTest(),
+                "peer kick must not preempt equal-priority Initialize");
+        assertTrue(queue.getNextQueuedTaskTypes(1).isEmpty(),
+                "already-running Initialize must not enqueue a duplicate via peer kick");
+        assertFalse(SharedLoginPairGate.allowsAutomation(loadedSecond),
+                "peer kick still gates farming until handshake proves characters");
+    }
+
+    @Test
+    void runNowDoesNotPreemptSameKindTask() {
+        AccountDescriptor profile = new AccountDescriptor(
+                null, "SameKind " + UUID.randomUUID(), "25", true, 50L, 30L,
+                null, "Solo", null, null, null);
+        assertTrue(ProfileService.obtain().createAccount(profile));
+        TaskQueue queue = new TaskQueue(profile);
+        DelayedTask runningInit = DelayedTaskRegistry.create(TpDailyTaskEnum.INITIALIZE, profile);
+        queue.bindRunningTaskForTest(runningInit);
+
+        queue.runNow(TpDailyTaskEnum.INITIALIZE, false);
+
+        assertFalse(runningInit.isPreemptionTriggeredForTest(),
+                "same-kind force-run must not preempt the active task");
+        assertEquals(TpDailyTaskEnum.INITIALIZE, queue.getNextQueuedTaskTypes(1).getFirst(),
+                "force-run still coalesces Initialize into the backlog for after the current run");
+    }
+
     private static final class StubInitialize extends DelayedTask {
         private StubInitialize(AccountDescriptor profile) {
             super(profile, TpDailyTaskEnum.INITIALIZE);
