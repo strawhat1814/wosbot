@@ -6,6 +6,7 @@ import org.junit.jupiter.api.io.TempDir;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
+import java.util.List;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 
@@ -71,6 +72,37 @@ class MuMuManagerProcessTest {
         assertEquals(0, MuMuEmulatorInstance.parseErrCode("{\"errcode\": 0, \"errmsg\": \"\"}"));
         assertEquals(-2, MuMuEmulatorInstance.parseErrCode("{\"errcode\":-2,\"errmsg\":\"fail\"}"));
         assertNull(MuMuEmulatorInstance.parseErrCode("no json here"));
+    }
+
+    @Test
+    void parsesInfoPid() {
+        assertEquals(61528L, MuMuEmulatorInstance.parsePid("""
+                {
+                  "index": "1",
+                  "pid": 61528,
+                  "is_process_started": true
+                }
+                """));
+        assertNull(MuMuEmulatorInstance.parsePid("{\"index\":\"1\",\"is_process_started\":false}"));
+        assertNull(MuMuEmulatorInstance.parsePid("{\"pid\": 0}"));
+    }
+
+    @Test
+    void matchesDeviceCommandLineByWholeIndexToken() {
+        assertTrue(MuMuEmulatorInstance.commandLineTargetsIndex(
+                "\"C:\\\\MuMuNxDevice.exe\" -v 1 --vm MuMuVMM", "1"));
+        assertFalse(MuMuEmulatorInstance.commandLineTargetsIndex(
+                "\"C:\\\\MuMuNxDevice.exe\" -v 10 --vm MuMuVMM", "1"));
+        assertTrue(MuMuEmulatorInstance.commandLineTargetsIndex(
+                "\"C:\\\\MuMuNxDevice.exe\" -v 10 --vm MuMuVMM", "10"));
+        assertFalse(MuMuEmulatorInstance.commandLineTargetsIndex(null, "1"));
+    }
+
+    @Test
+    void parsesForceKillPidLines() {
+        assertEquals(List.of(61528L, 92308L),
+                MuMuEmulatorInstance.parsePidLines("61528\r\n92308\r\n"));
+        assertEquals(List.of(), MuMuEmulatorInstance.parsePidLines(""));
     }
 
     @Test

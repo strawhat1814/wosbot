@@ -9,10 +9,16 @@ import java.io.IOException;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.time.Duration;
+import java.util.ArrayList;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Optional;
+import java.util.Set;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.locks.ReentrantLock;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /**
  * Controls MuMu Player emulator instances through the {@code MuMuManager.exe}
@@ -23,6 +29,10 @@ import java.util.concurrent.locks.ReentrantLock;
  * and {@code info -v &lt;index&gt;} JSON. The legacy {@code api -v &lt;index&gt;
  * *_player} verbs frequently return exit code {@code -2} without stopping the
  * instance, which left more physical clients running than {@code MAX_RUNNING_EMULATORS}.
+ *
+ * <p>When {@code control shutdown} still leaves {@code MuMuNxDevice.exe} alive,
+ * close falls back to a host force-kill of that index's device process. Do not
+ * tree-kill: every device shares one {@code MuMuNxMain.exe} parent.
  */
 public class MuMuEmulatorInstance extends EmulatorInstance {
 
@@ -33,9 +43,12 @@ public class MuMuEmulatorInstance extends EmulatorInstance {
     private static final Duration STATE_PROBE_TIMEOUT = Duration.ofSeconds(5);
     private static final Duration ACTION_TIMEOUT = Duration.ofSeconds(45);
     private static final Duration CLOSE_VERIFY_TIMEOUT = Duration.ofSeconds(20);
+    private static final Duration FORCE_KILL_SCAN_TIMEOUT = Duration.ofSeconds(15);
     private static final long CLOSE_POLL_MILLIS = 500L;
     private static final String RUNNING_TOKEN = "state=start_finished";
+    private static final String DEVICE_PROCESS_NAME = "MuMuNxDevice.exe";
     private static final ReentrantLock MANAGER_LOCK = new ReentrantLock();
+    private static final Pattern PID_LINE = Pattern.compile("^(\\d+)\\s*$", Pattern.MULTILINE);
 
     public MuMuEmulatorInstance(String executablePath) {
         super(executablePath);
@@ -65,8 +78,14 @@ public class MuMuEmulatorInstance extends EmulatorInstance {
         }
         log.warn("MuMu instance {} still running after shutdown; retrying once", identifier);
         executeControlAction(identifier, "shutdown");
+        if (awaitStopped(identifier, CLOSE_VERIFY_TIMEOUT)) {
+            return;
+        }
+        log.warn("MuMu instance {} remained after shutdown retry; force-killing host device process",
+                identifier);
+        forceKillHostDevice(identifier);
         if (!awaitStopped(identifier, CLOSE_VERIFY_TIMEOUT)) {
-            log.error("MuMu instance {} remained running after shutdown retry", identifier);
+            log.error("MuMu instance {} remained running after force kill", identifier);
         }
     }
 
@@ -222,6 +241,173 @@ public class MuMuEmulatorInstance extends EmulatorInstance {
         } catch (NumberFormatException ignored) {
             return null;
         }
+    }
+
+    /**
+     * Reads {@code "pid": N} from MuMu {@code info -v} JSON. The field can be
+     * stale after a soft restart, so callers must also match by command line.
+     */
+    static Long parsePid(String output) {
+        if (output == null || output.isBlank()) {
+            return null;
+        }
+        int key = output.indexOf("\"pid\"");
+        if (key < 0) {
+            return null;
+        }
+        int colon = output.indexOf(':', key);
+        if (colon < 0) {
+            return null;
+        }
+        int start = colon + 1;
+        while (start < output.length() && Character.isWhitespace(output.charAt(start))) {
+            start++;
+        }
+        int end = start;
+        while (end < output.length() && Character.isDigit(output.charAt(end))) {
+            end++;
+        }
+        if (end == start) {
+            return null;
+        }
+        try {
+            long pid = Long.parseLong(output.substring(start, end));
+            return pid > 0 ? pid : null;
+        } catch (NumberFormatException ignored) {
+            return null;
+        }
+    }
+
+    /**
+     * True when a host command line targets MuMu index {@code identifier}
+     * ({@code -v N} as a whole token, so {@code -v 1} does not match {@code -v 10}).
+     */
+    static boolean commandLineTargetsIndex(String commandLine, String identifier) {
+        if (commandLine == null || commandLine.isBlank() || identifier == null || identifier.isBlank()) {
+            return false;
+        }
+        Pattern pattern = Pattern.compile(
+                "(?i)(?:^|\\s)-v\\s+" + Pattern.quote(identifier.trim()) + "(?:\\s|$)");
+        return pattern.matcher(commandLine).find();
+    }
+
+    static List<Long> parsePidLines(String output) {
+        if (output == null || output.isBlank()) {
+            return List.of();
+        }
+        List<Long> pids = new ArrayList<>();
+        Matcher matcher = PID_LINE.matcher(output);
+        while (matcher.find()) {
+            try {
+                long pid = Long.parseLong(matcher.group(1));
+                if (pid > 0) {
+                    pids.add(pid);
+                }
+            } catch (NumberFormatException ignored) {
+                // skip malformed lines
+            }
+        }
+        return pids;
+    }
+
+    private void forceKillHostDevice(String identifier) {
+        Set<Long> candidates = new LinkedHashSet<>();
+        Long infoPid = readInfoPid(identifier);
+        if (infoPid != null) {
+            candidates.add(infoPid);
+        }
+        candidates.addAll(findDevicePidsByCommandLine(identifier));
+        if (candidates.isEmpty()) {
+            log.error("No host PID found to force-kill MuMu instance {}", identifier);
+            return;
+        }
+        int signalled = 0;
+        for (long pid : candidates) {
+            if (forceKillPid(pid, identifier)) {
+                signalled++;
+            }
+        }
+        if (signalled == 0) {
+            log.error("Force-kill candidates for MuMu instance {} were already dead: {}",
+                    identifier, candidates);
+        }
+    }
+
+    private Long readInfoPid(String identifier) {
+        try {
+            BoundedProcessRunner.ProcessResult result;
+            MANAGER_LOCK.lock();
+            try {
+                result = BoundedProcessRunner.run(buildInfoProcess(identifier), STATE_PROBE_TIMEOUT);
+            } finally {
+                MANAGER_LOCK.unlock();
+            }
+            if (result.timedOut() || result.exitCode() != 0) {
+                return null;
+            }
+            return parsePid(result.output());
+        } catch (InterruptedException ie) {
+            Thread.currentThread().interrupt();
+            return null;
+        } catch (IOException ioe) {
+            log.warn("Cannot read MuMu info PID for instance {}: {}", identifier, ioe.getMessage());
+            return null;
+        }
+    }
+
+    private List<Long> findDevicePidsByCommandLine(String identifier) {
+        if (!isWindows() || identifier == null || identifier.isBlank()) {
+            return List.of();
+        }
+        // Match -v N as a whole token; never tree-kill (shared MuMuNxMain parent).
+        String script = String.join(" ",
+                "Get-CimInstance Win32_Process -Filter \"Name='" + DEVICE_PROCESS_NAME + "'\" |",
+                "Where-Object { [string]$_.CommandLine -match ('(?i)(?:^|\\s)-v\\s+' + [regex]::Escape('"
+                        + identifier.trim() + "') + '(?:\\s|$)') } |",
+                "ForEach-Object { $_.ProcessId }");
+        try {
+            BoundedProcessRunner.ProcessResult result = BoundedProcessRunner.run(
+                    new ProcessBuilder(
+                            "powershell.exe",
+                            "-NoProfile",
+                            "-ExecutionPolicy", "Bypass",
+                            "-Command", script),
+                    FORCE_KILL_SCAN_TIMEOUT);
+            if (result.timedOut()) {
+                log.warn("MuMu device PID scan timed out for instance {}", identifier);
+                return List.of();
+            }
+            return parsePidLines(result.output());
+        } catch (InterruptedException ie) {
+            Thread.currentThread().interrupt();
+            return List.of();
+        } catch (IOException ioe) {
+            log.warn("MuMu device PID scan failed for instance {}: {}", identifier, ioe.getMessage());
+            return List.of();
+        }
+    }
+
+    private boolean forceKillPid(long pid, String identifier) {
+        Optional<ProcessHandle> handle = ProcessHandle.of(pid);
+        if (handle.isEmpty() || !handle.get().isAlive()) {
+            return false;
+        }
+        try {
+            if (handle.get().destroyForcibly()) {
+                log.warn("Force-killed {} pid={} for MuMu instance {}",
+                        DEVICE_PROCESS_NAME, pid, identifier);
+                return true;
+            }
+        } catch (Exception e) {
+            log.warn("Force-kill pid={} for MuMu instance {} failed: {}",
+                    pid, identifier, e.getMessage());
+        }
+        return false;
+    }
+
+    private static boolean isWindows() {
+        String os = System.getProperty("os.name", "");
+        return os.toLowerCase(Locale.ROOT).contains("win");
     }
 
     private static String summarize(String output) {
