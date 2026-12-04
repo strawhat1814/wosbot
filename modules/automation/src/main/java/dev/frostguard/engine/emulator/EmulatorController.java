@@ -444,6 +444,7 @@ public class EmulatorController {
         String devIdx = profile.getEmulatorNumber();
         if (devIdx == null || devIdx.isBlank()) throw new IllegalArgumentException("Missing emulator number");
 
+        boolean holdingSlot = false;
         lock.lock();
         try {
             // try reuse existing slot
@@ -451,7 +452,10 @@ public class EmulatorController {
                 String mapped = thread2dev.get(self);
                 if (devIdx.equals(mapped) && !devConflict(devIdx, self) && backend.isRunning(devIdx)) {
                     dev2profile.put(devIdx, profile.getName());
-                    LOG.info("{} reusing slot", profile.getName()); profile.setQueuePosition(0); return;
+                    LOG.info("{} reusing slot", profile.getName());
+                    profile.setQueuePosition(0);
+                    holdingSlot = true;
+                    return;
                 }
                 slots.remove(self);
                 if (mapped != null) {
@@ -462,7 +466,9 @@ public class EmulatorController {
             }
             // try immediate claim
             if (slots.size() < maxSlots && !devConflict(devIdx, self) && !coolingDown(devIdx)) {
-                grant(self, devIdx, profile); return;
+                grant(self, devIdx, profile);
+                holdingSlot = true;
+                return;
             }
             // queue
             QueuedEmulatorTask ticket = new QueuedEmulatorTask(self, profile);
@@ -482,7 +488,15 @@ public class EmulatorController {
             }
             queue.remove(ticket);
             grant(self, devIdx, profile);
-        } finally { lock.unlock(); }
+            holdingSlot = true;
+        } finally {
+            lock.unlock();
+            // Reuse / already-running clients skip launchEmulator, so orphans would stick
+            // until the next cold boot. Sweep after every successful acquire instead.
+            if (holdingSlot) {
+                closeUnslottedRunningEmulators(devIdx);
+            }
+        }
     }
 
     public void releaseEmulatorSlot(AccountDescriptor profile) {
