@@ -110,6 +110,7 @@ public class ScheduleService {
 		}
 
 		wireAdbCircuitBreaker(enabled);
+		wireBearSlotForceYield();
 		GlobalMonitorService.getInstance().setOperatorAlert(this::alertAdbOperator);
 
 		enabled.stream()
@@ -135,6 +136,12 @@ public class ScheduleService {
 						.filter(emu -> emu != null && !emu.isBlank())
 						.collect(Collectors.toCollection(LinkedHashSet::new)),
 				this::alertAdbOperator);
+	}
+
+	/** Non-Bear slot holders close/release when a Bear-window profile is waiting. */
+	private void wireBearSlotForceYield() {
+		EmulatorController.getInstance().configureBearSlotYieldRequest(
+				waiter -> dispatcher.requestYieldForBearWaiter(waiter));
 	}
 
 	private void alertAdbOperator(String message) {

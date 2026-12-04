@@ -37,6 +37,25 @@ public class TaskDispatcher implements PreemptionListener, StaminaChangeListener
         return managedQueues.get(accountId);
     }
 
+    /**
+     * Ask every managed queue that is not inside its own Bear window to yield
+     * its emulator slot so {@code waiter} can participate.
+     */
+    public void requestYieldForBearWaiter(AccountDescriptor waiter) {
+        if (waiter == null) {
+            return;
+        }
+        for (TaskQueue queue : managedQueues.values()) {
+            try {
+                queue.requestYieldForBearParticipation(waiter);
+            } catch (RuntimeException ex) {
+                log.warn("Bear force-yield request failed for queue {}: {}",
+                        queue.getProfile() != null ? queue.getProfile().getName() : "?",
+                        ex.getMessage());
+            }
+        }
+    }
+
     public boolean applyProfileUpdate(AccountDescriptor profile) {
         if (profile == null || profile.getId() == null) return false;
         TaskQueue queue = managedQueues.get(profile.getId());

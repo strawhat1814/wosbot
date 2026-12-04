@@ -1,6 +1,7 @@
 package dev.frostguard.engine.schedule;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.time.Clock;
@@ -75,6 +76,20 @@ class BearTrapParticipationScheduleTest {
                 profile,
                 Clock.systemUTC(),
                 ZoneId.of("UTC")).isEmpty());
+    }
+
+    @Test
+    void selectedWindowOpenRequiresEventToggleAndActiveWindow() {
+        AccountDescriptor profile = profileWithTrapTwo();
+        profile.setConfig(ConfigurationKeyEnum.BEAR_TRAP_EVENT_BOOL, true);
+        Clock inside = Clock.fixed(Instant.parse("2026-07-29T18:55:00Z"), ZoneId.of("UTC"));
+        Clock outside = Clock.fixed(Instant.parse("2026-07-29T17:00:00Z"), ZoneId.of("UTC"));
+
+        assertTrue(BearTrapParticipationSchedule.isSelectedWindowOpen(profile, inside));
+        assertFalse(BearTrapParticipationSchedule.isSelectedWindowOpen(profile, outside));
+
+        profile.setConfig(ConfigurationKeyEnum.BEAR_TRAP_EVENT_BOOL, false);
+        assertFalse(BearTrapParticipationSchedule.isSelectedWindowOpen(profile, inside));
     }
 
     private static AccountDescriptor profileWithTrapTwo() {

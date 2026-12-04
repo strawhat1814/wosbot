@@ -7,12 +7,14 @@ import java.util.*;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.locks.*;
+import java.util.function.Consumer;
 
 import dev.frostguard.vision.match.OpenCvPatternLocator;
 import dev.frostguard.api.configs.*;
 import dev.frostguard.engine.emulator.instance.*;
 import dev.frostguard.api.domain.*;
 import dev.frostguard.engine.input.TapInteractionService;
+import dev.frostguard.engine.schedule.BearTrapParticipationSchedule;
 import dev.frostguard.engine.schedule.QueuedEmulatorTask;
 import dev.frostguard.engine.service.ConfigService;
 import dev.frostguard.engine.service.ProfileService;
@@ -48,11 +50,21 @@ public class EmulatorController {
     private final Map<String,Long>   cooldowns    = new HashMap<>();
     private EmulatorInstance backend;
     private int maxSlots = 3;
+    /** Asks non-Bear slot holders to yield when a Bear-window profile is waiting. */
+    private volatile Consumer<AccountDescriptor> bearSlotYieldRequest = ignored -> {};
 
     private EmulatorController() {}
     public static EmulatorController getInstance() {
         if (inst == null) inst = new EmulatorController();
         return inst;
+    }
+
+    /**
+     * Wire ScheduleService/TaskDispatcher force-yield for Bear participation waiters.
+     * Call from {@code ScheduleService.launchEngine()}.
+     */
+    public void configureBearSlotYieldRequest(Consumer<AccountDescriptor> yieldRequest) {
+        bearSlotYieldRequest = yieldRequest != null ? yieldRequest : ignored -> {};
     }
 
     // --- init ---
@@ -474,6 +486,7 @@ public class EmulatorController {
             QueuedEmulatorTask ticket = new QueuedEmulatorTask(self, profile);
             queue.add(ticket);
             LOG.info("{} queued (slots {}/{})", profile.getName(), slots.size(), maxSlots);
+            boolean askBearYield = BearTrapParticipationSchedule.isSelectedWindowOpen(profile);
             while (true) {
                 boolean atHead = queue.peek() == ticket;
                 boolean room = slots.size() < maxSlots;
@@ -482,6 +495,15 @@ public class EmulatorController {
                 if (!atHead && room && free) {
                     QueuedEmulatorTask head = queue.peek();
                     if (head != null && devConflict(head.getEmulatorNumber(), head.getThread())) break;
+                }
+                // Unlock before yield notify so holders can releaseEmulatorSlot without deadlock.
+                if (askBearYield) {
+                    lock.unlock();
+                    try {
+                        requestBearSlotYield(profile);
+                    } finally {
+                        lock.lock();
+                    }
                 }
                 cond.await(1, TimeUnit.SECONDS);
                 int pos = rankOf(ticket); profile.setQueuePosition(pos); listener.onQueuePositionChanged(self, pos);
@@ -496,6 +518,49 @@ public class EmulatorController {
             if (holdingSlot) {
                 closeUnslottedRunningEmulators(devIdx);
             }
+        }
+    }
+
+    /**
+     * True when at least one slot waiter is inside its selected Bear participation window.
+     * Holders that are not in a Bear window should yield so those waiters can acquire.
+     */
+    public boolean hasQueuedBearParticipationWaiter() {
+        List<Long> waitingIds;
+        lock.lock();
+        try {
+            waitingIds = queue.stream()
+                    .map(QueuedEmulatorTask::getProfileId)
+                    .filter(Objects::nonNull)
+                    .distinct()
+                    .toList();
+        } finally {
+            lock.unlock();
+        }
+        if (waitingIds.isEmpty()) {
+            return false;
+        }
+        Map<Long, AccountDescriptor> byId = new HashMap<>();
+        for (AccountDescriptor account : ProfileService.obtain().fetchAllAccounts()) {
+            if (account != null && account.getId() != null) {
+                byId.put(account.getId(), account);
+            }
+        }
+        for (Long id : waitingIds) {
+            AccountDescriptor waiting = byId.get(id);
+            if (BearTrapParticipationSchedule.isSelectedWindowOpen(waiting)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private void requestBearSlotYield(AccountDescriptor waiter) {
+        try {
+            bearSlotYieldRequest.accept(waiter);
+        } catch (RuntimeException ex) {
+            LOG.warn("Bear slot yield request failed for {}: {}",
+                    waiter != null ? waiter.getName() : "?", ex.getMessage());
         }
     }
 

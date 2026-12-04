@@ -19,10 +19,47 @@ public final class BearTrapParticipationSchedule {
 
     private static final int DEFAULT_TRAP_NUMBER = 1;
     private static final int DEFAULT_PREPARATION_MINUTES = 10;
+    private static final int ACTIVE_WINDOW_MINUTES = 30;
+    private static final int CYCLE_DAYS = 2;
     private static final DateTimeFormatter CONFIG_DATE_TIME =
             DateTimeFormatter.ofPattern("dd-MM-uuuu HH:mm");
 
     private BearTrapParticipationSchedule() {
+    }
+
+    /**
+     * True when Bear participation is enabled and the profile's selected trap
+     * window (prep lead through the active event) is open right now.
+     */
+    public static boolean isSelectedWindowOpen(AccountDescriptor profile) {
+        return isSelectedWindowOpen(profile, Clock.systemUTC());
+    }
+
+    static boolean isSelectedWindowOpen(AccountDescriptor profile, Clock clock) {
+        if (profile == null
+                || !Boolean.TRUE.equals(profile.getConfig(
+                        ConfigurationKeyEnum.BEAR_TRAP_EVENT_BOOL, Boolean.class))) {
+            return false;
+        }
+        int trapNumber = selectedTrapNumber(profile);
+        ConfigurationKeyEnum scheduleKey = scheduleKey(trapNumber);
+        Optional<LocalDateTime> configuredActivation = configuredActivation(profile, scheduleKey);
+        if (configuredActivation.isEmpty()) {
+            return false;
+        }
+        Integer configuredPreparation = profile.getConfig(
+                ConfigurationKeyEnum.BEAR_TRAP_PREPARATION_TIME_INT,
+                Integer.class);
+        int preparationMinutes = configuredPreparation != null && configuredPreparation >= 0
+                ? configuredPreparation
+                : DEFAULT_PREPARATION_MINUTES;
+        var window = BearTrapHelper.calculateWindow(
+                configuredActivation.get().toInstant(ZoneOffset.UTC),
+                preparationMinutes,
+                ACTIVE_WINDOW_MINUTES,
+                CYCLE_DAYS,
+                clock);
+        return window.getState() == WindowState.INSIDE;
     }
 
     public static Optional<Plan> resolve(AccountDescriptor profile) {
@@ -52,8 +89,8 @@ public final class BearTrapParticipationSchedule {
         var window = BearTrapHelper.calculateWindow(
                 activationUtc.toInstant(ZoneOffset.UTC),
                 preparationMinutes,
-                30,
-                2,
+                ACTIVE_WINDOW_MINUTES,
+                CYCLE_DAYS,
                 clock);
         Instant nextRunInstant = window.getState() == WindowState.INSIDE
                 ? clock.instant()

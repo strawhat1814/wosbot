@@ -89,6 +89,9 @@ public class TaskQueue {
     private volatile boolean    idleWakeInitializationForceNow = false;
     private volatile boolean    shuttingDown = false;
     private volatile boolean    stoppedCleanly = false;
+    /** Non-Bear holder asked to free its slot for a Bear participation waiter. */
+    private volatile boolean    bearForceYieldPending = false;
+    private volatile String     bearForceYieldWaiterName;
 
     public enum StopStatus {
         TERMINATED,
@@ -352,6 +355,8 @@ public class TaskQueue {
         profileCooldownStatus = null;
         idleWakeInitializationPending = false;
         idleWakeInitializationForceNow = false;
+        bearForceYieldPending = false;
+        bearForceYieldWaiterName = null;
         statusModel.setRunning(true);
         executor.start(this::mainLoop, "TaskQueue-" + profile.getName());
     }
@@ -475,6 +480,11 @@ public class TaskQueue {
             return;
         }
 
+        if (applyPendingBearForceYield()) {
+            finishIdleSchedulerTick();
+            return;
+        }
+
         if (!prepareIdleQueueForExecution()) {
             if (!statusModel.getLoopState().isExecutedTask() && !statusModel.isPaused()) {
                 finishIdleSchedulerTick();
@@ -483,6 +493,11 @@ public class TaskQueue {
         }
 
         if (requiresSlotAcquisition(sessionOrigin)) {
+            if (shouldDeferSlotAcquireForBearWaiter()) {
+                emitInfo("Deferring slot acquire - Bear participation waiter in queue");
+                finishIdleSchedulerTick();
+                return;
+            }
             emitInfo("No active device lease - re-acquiring slot");
             acquireSlot();
             if (requiresSlotAcquisition(sessionOrigin)) {
@@ -494,6 +509,10 @@ public class TaskQueue {
             emitInfo("Device offline - re-acquiring slot");
             acquireSlot();
         }
+        if (applyPendingBearForceYield()) {
+            finishIdleSchedulerTick();
+            return;
+        }
         if (enforceSessionCap()) return;
 
         DelayedTask chosen = selectNextTask();
@@ -501,6 +520,10 @@ public class TaskQueue {
         if (chosen != null) {
             statusModel.getLoopState().setExecutedTask(executeTask(chosen));
             statusModel.setIdleTimeExceeded(false);
+            if (applyPendingBearForceYield()) {
+                finishIdleSchedulerTick();
+                return;
+            }
         } else if (!statusModel.isPaused()) {
             tryIdleInjection();
         }
@@ -540,6 +563,10 @@ public class TaskQueue {
         }
 
         if (requiresSlotAcquisition(sessionOrigin)) {
+            if (shouldDeferSlotAcquireForBearWaiter()) {
+                emitInfo("Deferring idle wake slot acquire - Bear participation waiter in queue");
+                return false;
+            }
             emitInfo("Next task approaching - re-acquiring slot");
             acquireSlot();
             if (requiresSlotAcquisition(sessionOrigin)) {
@@ -788,6 +815,21 @@ public class TaskQueue {
             emitWarnTask(task, "PREEMPTED: " + ex.getReasoning());
             AnalyticsService.getInstance().trackTaskCompleted(task.getTaskName(), "preempted", (System.currentTimeMillis()-t0)/1000);
             task.reschedule(LocalDateTime.now()); ok = false;
+        } catch (StopExecutionException ex) {
+            if (bearForceYieldPending) {
+                emitInfoTask(task, "Stopped to yield slot for Bear: "
+                        + (bearForceYieldWaiterName != null ? bearForceYieldWaiterName : "waiter"));
+                task.reschedule(LocalDateTime.now());
+                ok = false;
+            } else if (shuttingDown) {
+                emitInfo("Task interrupted during shutdown: " + task.getTaskName());
+                ok = false;
+            } else {
+                routeError(task, ex);
+                AnalyticsService.getInstance().trackTaskCompleted(task.getTaskName(), "failed",
+                        (System.currentTimeMillis() - t0) / 1000);
+                ok = false;
+            }
         } catch (Exception ex) {
             if (shuttingDown) {
                 emitInfo("Task interrupted during shutdown: " + task.getTaskName());
@@ -1118,6 +1160,104 @@ public class TaskQueue {
                 emitWarn("Could not close emulator before yielding slot: " + ex.getMessage());
             }
         }
+    }
+
+    /**
+     * Called when another profile inside its selected Bear window is waiting for
+     * a slot. Cancels the active task (if any) and marks this queue to close/release.
+     */
+    public void requestYieldForBearParticipation(AccountDescriptor waiter) {
+        if (waiter == null || profile == null || profile.getId() == null) {
+            return;
+        }
+        if (waiter.getId() != null && waiter.getId().equals(profile.getId())) {
+            return;
+        }
+        if (sessionOrigin == null) {
+            return;
+        }
+        if (isOwnBearParticipationWindowOpen()) {
+            return;
+        }
+        String waiterName = waiter.getName() != null && !waiter.getName().isBlank()
+                ? waiter.getName()
+                : String.valueOf(waiter.getId());
+        bearForceYieldPending = true;
+        bearForceYieldWaiterName = waiterName;
+        ExecutionContext ctx = runningContext;
+        if (ctx != null) {
+            emitWarn("Cancelling " + ctx.getTask().getTaskName()
+                    + " to yield slot for Bear: " + waiterName);
+            ctx.cancel();
+        }
+    }
+
+    /**
+     * If a Bear waiter needs this slot and we are not in our own Bear window,
+     * close the emulator and release the lease.
+     *
+     * @return {@code true} when a yield was applied
+     */
+    boolean applyPendingBearForceYield() {
+        if (sessionOrigin == null) {
+            bearForceYieldPending = false;
+            bearForceYieldWaiterName = null;
+            return false;
+        }
+        if (isOwnBearParticipationWindowOpen()) {
+            bearForceYieldPending = false;
+            bearForceYieldWaiterName = null;
+            return false;
+        }
+        boolean requested = bearForceYieldPending;
+        boolean waiterQueued = hasQueuedBearParticipationWaiter();
+        if (!requested && !waiterQueued) {
+            return false;
+        }
+        String waiterName = bearForceYieldWaiterName != null
+                ? bearForceYieldWaiterName
+                : "Bear participation waiter";
+        emitInfo("Yielding slot for Bear: " + waiterName);
+        bearForceYieldPending = false;
+        bearForceYieldWaiterName = null;
+        try {
+            closeEmulatorWhenYieldingSlot(null);
+            releaseActiveSlotLease();
+        } catch (RuntimeException ex) {
+            emitWarn("Could not yield slot for Bear waiter: " + ex.getMessage());
+            return false;
+        }
+        statusModel.setIdleTimeExceeded(true);
+        LocalDateTime nextRun = Optional.ofNullable(taskBacklog.peek())
+                .map(DelayedTask::getScheduled)
+                .orElse(LocalDateTime.now().plusMinutes(1));
+        statusModel.setDelayUntil(nextRun);
+        broadcastStatus("Idle - yielded for Bear");
+        return true;
+    }
+
+    protected boolean shouldDeferSlotAcquireForBearWaiter() {
+        if (isOwnBearParticipationWindowOpen()) {
+            return false;
+        }
+        return hasQueuedBearParticipationWaiter();
+    }
+
+    protected boolean isOwnBearParticipationWindowOpen() {
+        return BearTrapParticipationSchedule.isSelectedWindowOpen(profile);
+    }
+
+    protected boolean hasQueuedBearParticipationWaiter() {
+        try {
+            return deviceBridge.hasQueuedBearParticipationWaiter();
+        } catch (RuntimeException ex) {
+            logger.debug("Could not inspect Bear slot waiters: {}", ex.getMessage());
+            return false;
+        }
+    }
+
+    LocalDateTime sessionOriginForTests() {
+        return sessionOrigin;
     }
 
     protected void releaseEmulatorSlotLease() {
