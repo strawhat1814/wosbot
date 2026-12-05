@@ -1,8 +1,11 @@
 package dev.frostguard.engine.sharedlogin;
 
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotSame;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.time.Duration;
 import java.util.Map;
 
 import org.junit.jupiter.api.AfterEach;
@@ -49,7 +52,24 @@ class SharedLoginRecoveryTest {
 
         SharedLoginHandshakeSession second = SharedLoginRecovery.begin(pair);
         assertTrue(SharedLoginHandshakeCoordinator.shared().isHandshakeActive(1L));
-        assertTrue(second != first);
+        assertNotSame(first, second);
+    }
+
+    @Test
+    void beginReplacesAbandonedWaitingPeerSessionAfterPeerWaitExpires() {
+        AccountDescriptor a = profile(1L, "A", "1", "CharOne", 2L);
+        AccountDescriptor b = profile(2L, "B", "2", "CharTwo", 1L);
+        SharedLoginPair pair = SharedLoginRecovery.resolvePair(a, Map.of(1L, a, 2L, b)::get).orElseThrow();
+
+        SharedLoginHandshakeSession abandoned = SharedLoginRecovery.begin(pair);
+        abandoned.backdateStartedAtForTest(
+                SharedLoginHandshakeSession.PEER_WAIT_TIMEOUT.plusSeconds(5));
+        assertTrue(abandoned.shouldReplace());
+
+        SharedLoginHandshakeSession fresh = SharedLoginRecovery.begin(pair);
+        assertNotSame(abandoned, fresh);
+        assertSame(fresh, SharedLoginHandshakeCoordinator.shared().sessionFor(1L).orElseThrow());
+        assertFalse(fresh.shouldReplace());
     }
 
     private static AccountDescriptor profile(

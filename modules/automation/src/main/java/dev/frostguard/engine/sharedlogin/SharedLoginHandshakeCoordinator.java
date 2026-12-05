@@ -30,7 +30,7 @@ public final class SharedLoginHandshakeCoordinator {
     public SharedLoginHandshakeSession join(SharedLoginPair pair) {
         String key = pair.sessionKey();
         SharedLoginHandshakeSession session = sessionsByPair.compute(key, (ignored, existing) -> {
-            if (existing != null && !existing.isTerminal()) {
+            if (existing != null && !existing.shouldReplace()) {
                 return existing;
             }
             return new SharedLoginHandshakeSession(pair);

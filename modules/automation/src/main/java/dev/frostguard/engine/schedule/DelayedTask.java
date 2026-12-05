@@ -437,6 +437,11 @@ public abstract class DelayedTask implements Runnable, Delayed, StaminaWaitSched
 
     public void attachToken(PreemptionToken token) { this.preemptionToken = token; }
 
+    /** Test probe for scheduler force-run / peer-kick preemption assertions. */
+    boolean isPreemptionTriggeredForTest() {
+        return preemptionToken != null && preemptionToken.isTriggered();
+    }
+
     protected void checkPreemption() {
         if (Thread.currentThread().isInterrupted()) {
             throw new StopExecutionException("Task interrupted by user request");
