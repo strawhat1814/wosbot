@@ -273,7 +273,7 @@ public class ProfileRepository {
 
 		if (entries == null) return;
 
-		Map<Long, List<ConfigData>> grouped = entries.stream()
+		Map<Long, List<ConfigData>> grouped = knownConfigEntries(entries).stream()
 			.collect(Collectors.groupingBy(ConfigData::getProfileId));
 
 		descriptors.forEach(d ->
@@ -312,8 +312,15 @@ public class ProfileRepository {
 		String query = CONFIG_PROJECTION + " WHERE c.owner.id = :profileId";
 		List<ConfigData> entries = store.executeQuery(
 			query, ConfigData.class, Map.of("profileId", descriptor.getId()));
-		descriptor.setConfigs(entries != null ? entries : new ArrayList<>());
+		descriptor.setConfigs(entries != null ? knownConfigEntries(entries) : new ArrayList<>());
 		return descriptor;
+	}
+
+	/** Drops persisted keys that no longer exist in ConfigurationKeyEnum. */
+	private static List<ConfigData> knownConfigEntries(List<ConfigData> entries) {
+		return entries.stream()
+			.filter(ConfigData::hasKnownSettingKey)
+			.collect(Collectors.toCollection(ArrayList::new));
 	}
 
 	private List<Config> querySettingsByProfile(Long profileId) {

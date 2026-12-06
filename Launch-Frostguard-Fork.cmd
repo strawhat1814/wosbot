@@ -3,7 +3,7 @@ rem Telegram /launch and non-interactive fork start.
 rem Do not kill the Telegram watcher from this script.
 cd /d "%~dp0"
 
-set "FG_WS=C:\Users\Panagiotis\.frostguard\workspaces\nightly\default"
+set "FG_WS=%USERPROFILE%\.frostguard\workspaces\nightly\default-repaired"
 set "FROSTGUARD_WORKSPACE=%FG_WS%"
 set "FROSTGUARD_CHANNEL=nightly"
 

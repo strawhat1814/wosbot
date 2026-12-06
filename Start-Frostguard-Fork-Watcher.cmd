@@ -4,11 +4,10 @@ rem Requires compiled fork watcher classes so /launch honors
 rem frostguard.launcher -> Launch-Frostguard-Fork.cmd (not Nightly.exe).
 cd /d "%~dp0"
 
-set "FG_WS=C:\Users\Panagiotis\.frostguard\workspaces\nightly\default"
+set "FG_WS=%USERPROFILE%\.frostguard\workspaces\nightly\default-repaired"
 set "FG_APP=%LOCALAPPDATA%\Frostguard Nightly\app"
 set "FG_FORK_LAUNCHER=%CD%\Launch-Frostguard-Fork.cmd"
 set "FG_JAVA=%JAVA_HOME%\bin\javaw.exe"
-if not exist "%FG_JAVA%" set "FG_JAVA=C:\Users\Panagiotis\Documents\wos\.tools\jdk-21.0.12.1+1\bin\javaw.exe"
 if not exist "%FG_JAVA%" set "FG_JAVA=C:\Program Files\Eclipse Adoptium\jdk-21.0.11.10-hotspot\bin\javaw.exe"
 if not exist "%FG_JAVA%" set "FG_JAVA=javaw"
 

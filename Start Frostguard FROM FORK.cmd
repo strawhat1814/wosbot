@@ -2,10 +2,12 @@
 setlocal
 title Frostguard (fork daily-driver)
 
-set "REPO=C:\Users\Panagiotis\Documents\wos\wosbot"
-set "JAVA_HOME=C:\Users\Panagiotis\Documents\wos\.tools\jdk-21.0.12.1+1"
+set "REPO=%~dp0"
+set "REPO=%REPO:~0,-1%"
+if not defined JAVA_HOME set "JAVA_HOME=C:\Program Files\Eclipse Adoptium\jdk-21.0.11.10-hotspot"
+if not exist "%JAVA_HOME%\bin\java.exe" set "JAVA_HOME=C:\Program Files\Eclipse Adoptium\jdk-21.0.11.10-hotspot"
 set "PATH=%JAVA_HOME%\bin;%PATH%"
-set "WORKSPACE=C:\Users\Panagiotis\.frostguard\workspaces\nightly\default"
+set "WORKSPACE=%USERPROFILE%\.frostguard\workspaces\nightly\default-repaired"
 
 echo.
 echo Quit Frostguard Nightly first if it is using this workspace.
@@ -22,6 +24,7 @@ cd /d "%REPO%" || (
 
 if not exist "%JAVA_HOME%\bin\java.exe" (
   echo ERROR: JDK not found: %JAVA_HOME%
+  echo Install Temurin 21 or set JAVA_HOME, then retry.
   pause
   exit /b 1
 )

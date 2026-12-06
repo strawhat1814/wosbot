@@ -44,10 +44,25 @@ public class ConfigData {
         this.rawValue = value;
     }
 
+    /**
+     * Resolves a persisted key name. Unknown names return {@code null} so a
+     * workspace that still holds retired or newer-fork-only keys does not fail
+     * Hibernate profile loading with {@link IllegalArgumentException}.
+     */
     private static ConfigurationKeyEnum resolveKeyName(String keyName) {
-        return keyName == null || keyName.isBlank()
-                ? null
-                : ConfigurationKeyEnum.valueOf(keyName.trim());
+        if (keyName == null || keyName.isBlank()) {
+            return null;
+        }
+        try {
+            return ConfigurationKeyEnum.valueOf(keyName.trim());
+        } catch (IllegalArgumentException unknown) {
+            return null;
+        }
+    }
+
+    /** True when the persisted key mapped to a live {@link ConfigurationKeyEnum}. */
+    public boolean hasKnownSettingKey() {
+        return settingKey != null;
     }
 
     /* ── derived ── */
