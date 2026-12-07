@@ -414,8 +414,15 @@ private LocalDateTime extractTrainingCompletionTimeFlow() {
 private boolean performPromotionPriorityTraining(QueueSlot queue) {
         logInfo(routineLogTrainingLine("Executing promotion-priority training for " + queue.type().name()));
 
-        int maxLevel = selectHighestUnlockedTroopLevel(queue.type());
+        // Yellow Promote / jump / on-card badge before any highest-unlocked scroll dance.
+        if (attemptVisiblePromoteButton()
+                || attemptPromotableArrowShortcut()
+                || attemptOnCardPromotableBadge()) {
+            logInfo(routineLogTrainingLine("Promotion executed finished cleanly."));
+            return true;
+        }
 
+        int maxLevel = selectHighestUnlockedTroopLevel(queue.type());
         if (maxLevel == -1) {
             logWarning(routineLogTrainingLine("No unlocked troop level confirmed. Skipping training."));
             return false;
@@ -424,22 +431,21 @@ private boolean performPromotionPriorityTraining(QueueSlot queue) {
         logInfo(routineLogTrainingLine("Maximum unlocked troop level: " + maxLevel));
         resetTroopListToStartFlow();
 
-        boolean promotionExecuted = attemptTroopPromotionsFlow(queue.type(), maxLevel);
-
-        if (promotionExecuted) {
+        if (attemptTierByTierPromoteScan(queue.type(), maxLevel)) {
             logInfo(routineLogTrainingLine("Promotion executed finished cleanly."));
             return true;
-        } else {
-            logInfo(routineLogTrainingLine("Zero promotable troops detected. Reselecting highest unlocked level for normal training."));
-            int selectedLevel = selectHighestUnlockedTroopLevel(queue.type());
-            if (selectedLevel == -1) {
-                logWarning(routineLogTrainingLine("Could not reselect an unlocked troop level. Skipping normal training."));
-                return false;
-            }
-            logInfo(routineLogTrainingLine("Reselected level " + selectedLevel + " for normal training."));
-            pressTrainButton();
-            return true;
         }
+
+        logInfo(routineLogTrainingLine(
+                "Zero promotable troops detected. Reselecting highest unlocked level for normal training."));
+        int selectedLevel = selectHighestUnlockedTroopLevel(queue.type());
+        if (selectedLevel == -1) {
+            logWarning(routineLogTrainingLine("Could not reselect an unlocked troop level. Skipping normal training."));
+            return false;
+        }
+        logInfo(routineLogTrainingLine("Reselected level " + selectedLevel + " for normal training."));
+        pressTrainButton();
+        return true;
     }
 
 private int extractLevelFromTemplateNameFlow(String templateName) {
@@ -606,27 +612,6 @@ private Duration extractMaxTrainingTimeFlow() {
                         .build(),
                 GameTimeUtils::isAcceptedFormat,
                 GameTimeUtils::parseDuration);
-    }
-
-private boolean attemptTroopPromotionsFlow(TroopTypeShape troopType, int maxLevel) {
-        logInfo(routineLogTrainingLine(
-                "Checking promotion for " + troopType.name() + " (max level " + maxLevel + ")."));
-        // Prefer the yellow Promote icon already visible in the training window before any shortcuts.
-        if (attemptVisiblePromoteButton()) {
-            return true;
-        }
-        if (attemptPromotableArrowShortcut()) {
-            return true;
-        }
-        if (attemptOnCardPromotableBadge()) {
-            return true;
-        }
-        if (attemptTierByTierPromoteScan(troopType, maxLevel)) {
-            return true;
-        }
-        logInfo(routineLogTrainingLine(
-                "Zero promotable troops detected (max level " + maxLevel + ")."));
-        return false;
     }
 
 private boolean attemptVisiblePromoteButton() {
