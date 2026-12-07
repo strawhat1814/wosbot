@@ -1,11 +1,13 @@
 package dev.frostguard.engine.emulator.instance;
 
 import dev.frostguard.engine.emulator.EmulatorInstance;
+import dev.frostguard.engine.emulator.LdPlayerHostProcessKiller;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.io.*;
 import java.nio.file.Paths;
+import java.time.Duration;
 import java.util.concurrent.TimeUnit;
 
 // Drives LDPlayer via its ldconsole.exe CLI.  ADB port = 5555 + (index * 2).
@@ -13,6 +15,8 @@ public class LDPlayerEmulatorInstance extends EmulatorInstance {
 
     private static final Logger LOG = LoggerFactory.getLogger(LDPlayerEmulatorInstance.class);
     private static final int CMD_TIMEOUT = 30;
+    /** Soft quit / force-kill verify window before escalate continues to launch. */
+    private static final Duration CLOSE_VERIFY_TIMEOUT = Duration.ofSeconds(10);
 
     public LDPlayerEmulatorInstance(String path) { super(path); }
 
@@ -25,9 +29,27 @@ public class LDPlayerEmulatorInstance extends EmulatorInstance {
         LOG.info("LDPlayer {} boot requested", id);
     }
 
+    /**
+     * Soft {@code ldconsole quit}, retry once, then force-kill {@code dnplayer}
+     * / {@code Ld9BoxHeadless} for this index when zombies remain. Used by normal
+     * close and by ADB escalate {@code /emureboot}.
+     */
     @Override public void closeEmulator(String id) {
         exec("quit", "--index", id);
         LOG.info("LDPlayer {} shutdown requested", id);
+        if (awaitFullyStopped(id, CLOSE_VERIFY_TIMEOUT)) {
+            return;
+        }
+        LOG.warn("LDPlayer {} still alive after quit; retrying soft quit", id);
+        exec("quit", "--index", id);
+        if (awaitFullyStopped(id, CLOSE_VERIFY_TIMEOUT)) {
+            return;
+        }
+        LOG.warn("LDPlayer {} remained after quit retry; force-killing host process tree", id);
+        LdPlayerHostProcessKiller.forceKillIndex(id);
+        if (!awaitFullyStopped(id, CLOSE_VERIFY_TIMEOUT)) {
+            LOG.error("LDPlayer {} still has host processes after force kill", id);
+        }
     }
 
     // Prefer ldconsole runapp over ADB monkey so the game reaches the foreground
@@ -49,6 +71,36 @@ public class LDPlayerEmulatorInstance extends EmulatorInstance {
         } catch (InterruptedException e) { Thread.currentThread().interrupt(); }
           catch (IOException e)          { LOG.error("LDPlayer status check failed for {}", id, e); }
         return false;
+    }
+
+    /**
+     * Stopped when ldconsole reports not-running <em>and</em> no host process
+     * still owns this index (covers soft-quit zombies that lie about state).
+     */
+    boolean awaitFullyStopped(String id, Duration timeout) {
+        long deadline = System.currentTimeMillis() + Math.max(1L, timeout.toMillis());
+        while (System.currentTimeMillis() < deadline) {
+            if (isFullyStopped(id)) {
+                return true;
+            }
+            try {
+                Thread.sleep(500L);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                return isFullyStopped(id);
+            }
+        }
+        return isFullyStopped(id);
+    }
+
+    private boolean isFullyStopped(String id) {
+        boolean cliRunning = false;
+        try {
+            cliRunning = isRunning(id);
+        } catch (Exception e) {
+            LOG.debug("LDPlayer isrunning probe failed for {}: {}", id, e.getMessage());
+        }
+        return !cliRunning && !LdPlayerHostProcessKiller.anyAliveForIndex(id);
     }
 
     private void exec(String... args) {

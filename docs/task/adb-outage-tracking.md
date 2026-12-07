@@ -11,6 +11,7 @@
 | `OUTAGE marker=ADB_PARTIAL_FOLLOWUP_EXHAUSTED` | Follow-up budget used; some indexes still unhealthy; quiet begins |
 | `OUTAGE marker=ADB_RECOVERY_FAILED` | Recovery failed; `causeClass=HOST_ADB_DEAD` or `DEVICES_UNREACHABLE` |
 | `OUTAGE marker=ADB_HOST_SUSPENDED` | Host `adb.exe` still dead after bounded kill-server attempts; queues stay paused; kill-server loops stopped; Telegram alert sent once |
+| `OUTAGE marker=LDPLAYER_FORCE_KILL` | Soft `ldconsole quit` left zombies; force-killed that index’s `dnplayer` / `Ld9BoxHeadless` tree |
 
 ## Coordinated recovery behavior
 
@@ -22,7 +23,8 @@
 4. Probe each enabled emulator; on ❌ quit+launch that LDPlayer index and poll ADB up to ~60s (staggered).
 5. Resume when **any** device is healthy so working profiles are not paused forever.
 6. If still **partial**, run up to **3 failed-index-only** follow-up rounds (backoff ~75s, no host `kill-server` when ADB still looks healthy). Telegram reports heal or exhaust.
-7. **Auto-recovery quiet ~5 min** after the attempt (including follow-up) so Connection-reset thrash cannot reopen the breaker every minute. Manual `/adbreboot` bypasses quiet. Failed recovery (0 healthy) also uses a **~5 min cooldown** (captures suppressed).
+7. Each LDPlayer quit used by escalate / `/emureboot` is **soft quit → retry → force-kill** of that index’s `dnplayer` / `Ld9BoxHeadless` process tree when zombies remain (`OUTAGE marker=LDPLAYER_FORCE_KILL`).
+8. **Auto-recovery quiet ~5 min** after the attempt (including follow-up) so Connection-reset thrash cannot reopen the breaker every minute. Manual `/adbreboot` bypasses quiet. Failed recovery (0 healthy) also uses a **~5 min cooldown** (captures suppressed).
 
 ### Telegram remote controls
 
