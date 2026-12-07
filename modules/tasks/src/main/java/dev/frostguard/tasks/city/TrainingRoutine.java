@@ -95,6 +95,11 @@ private static final PointData TROOP_SCROLL_END_VALUE = new PointData(490, 773);
 
 private static final PointData PROMOTION_CONFIRM_POINT_VALUE = new PointData(523, 900);
 
+// Yellow Promote action icon lives in the training action strip; search this window first.
+private static final PointData PROMOTE_WINDOW_TOP_LEFT = new PointData(280, 900);
+
+private static final PointData PROMOTE_WINDOW_BOTTOM_RIGHT = new PointData(700, 1280);
+
 private static final int MAX_QUEUE_STATUS_RETRIES_LIMIT = 3;
 
 private static final int MAX_TEMPLATE_SEARCH_ATTEMPTS_LIMIT = 3;
@@ -605,15 +610,103 @@ private Duration extractMaxTrainingTimeFlow() {
 
 private boolean attemptTroopPromotionsFlow(TroopTypeShape troopType, int maxLevel) {
         logInfo(routineLogTrainingLine(
-                "Checking promotion shortcuts for " + troopType.name() + " (max level " + maxLevel + ")."));
+                "Checking promotion for " + troopType.name() + " (max level " + maxLevel + ")."));
+        // Prefer the yellow Promote icon already visible in the training window before any shortcuts.
+        if (attemptVisiblePromoteButton()) {
+            return true;
+        }
         if (attemptPromotableArrowShortcut()) {
             return true;
         }
         if (attemptOnCardPromotableBadge()) {
             return true;
         }
+        if (attemptTierByTierPromoteScan(troopType, maxLevel)) {
+            return true;
+        }
         logInfo(routineLogTrainingLine(
-                "No jump/on-card arrows — skipping tier-by-tier Promote scan (max level " + maxLevel + ")."));
+                "Zero promotable troops detected (max level " + maxLevel + ")."));
+        return false;
+    }
+
+private boolean attemptVisiblePromoteButton() {
+        emuManager.captureScreen(EMULATOR_NUMBER);
+        SearchConfig promoteCfg = SearchConfig.builder()
+                .withMaxAttempts(2)
+                .withThreshold(80)
+                .withDelay(200L)
+                .withCoordinates(PROMOTE_WINDOW_TOP_LEFT, PROMOTE_WINDOW_BOTTOM_RIGHT)
+                .build();
+        ImageSearchResultData promoteButton = templateSearchHelper.locatePattern(
+                TRAINING_TROOP_PROMOTE, promoteCfg);
+        if (!promoteButton.isFound()) {
+            promoteButton = templateSearchHelper.locatePattern(
+                    TRAINING_TROOP_PROMOTE, SearchConfigConstants.HIGH_SENSITIVITY);
+        }
+        if (!promoteButton.isFound()) {
+            logInfo(routineLogTrainingLine("Yellow Promote button not visible in training window."));
+            return false;
+        }
+
+        logInfo(routineLogTrainingLine("Yellow Promote button found in training window."));
+        return performPromotion(TRAINING_TROOP_PROMOTE, promoteButton);
+    }
+
+private boolean attemptTierByTierPromoteScan(TroopTypeShape troopType, int maxLevel) {
+        List<TemplatesEnum> templates = resolveTroopsTemplates(troopType);
+        logInfo(routineLogTrainingLine("Scanning troop tiers for Promote (levels < " + maxLevel + ")."));
+
+        for (int i = templates.size() - 1; i >= 0; i--) {
+            TemplatesEnum template = templates.get(i);
+            int templateLevel = extractLevelFromTemplateNameFlow(template.name());
+            if (templateLevel > 0 && templateLevel < maxLevel) {
+                if (attemptSingleTroopPromotionFlow(template)) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+private boolean attemptSingleTroopPromotionFlow(TemplatesEnum template) {
+        logDebug(routineLogTrainingLine("Attempting promotion for: " + template.name()));
+
+        ImageSearchResultData troop = templateSearchHelper.locatePattern(
+                template,
+                SearchConfigConstants.DEFAULT_SINGLE);
+
+        if (!troop.isFound()) {
+            // Next tier can sit just past the five-card viewport; advance and retry the same level.
+            logDebug(routineLogTrainingLine("Template not visible before scroll: " + template.name()
+                    + ". Advancing troop list and retrying the same level."));
+            scrollToNextTroopTypeFlow();
+            troop = templateSearchHelper.locatePattern(
+                    template,
+                    SearchConfigConstants.STRICT_MATCHING);
+        }
+
+        if (troop.isFound()) {
+            tapInside(troop);
+            sleepTask(300);
+
+            emuManager.captureScreen(EMULATOR_NUMBER);
+            ImageSearchResultData promoteButton = templateSearchHelper.locatePattern(
+                    TRAINING_TROOP_PROMOTE,
+                    SearchConfigConstants.DEFAULT_SINGLE);
+            if (!promoteButton.isFound()) {
+                promoteButton = templateSearchHelper.locatePattern(
+                        TRAINING_TROOP_PROMOTE,
+                        SearchConfigConstants.HIGH_SENSITIVITY);
+            }
+
+            if (promoteButton.isFound()) {
+                return performPromotion(template, promoteButton);
+            }
+            logDebug(routineLogTrainingLine("Promotion not available for: " + template.name()));
+        } else {
+            logDebug(routineLogTrainingLine("Template not detected after scroll retry: " + template.name()));
+        }
+
         return false;
     }
 
