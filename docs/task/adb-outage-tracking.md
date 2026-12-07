@@ -5,7 +5,10 @@
 | Marker | Meaning |
 |---|---|
 | `OUTAGE marker=ADB_CIRCUIT_OPEN` | Coordinated recovery started; includes host ADB process/version snapshot |
-| `OUTAGE marker=ADB_RECOVERY_OK` | Recovery probes succeeded (may be partial, e.g. 3/4) |
+| `OUTAGE marker=ADB_RECOVERY_OK` | Fleet pass found at least one healthy device (may still be partial) |
+| `OUTAGE marker=ADB_PARTIAL_FOLLOWUP` | Failed-index-only quit+launch round started |
+| `OUTAGE marker=ADB_PARTIAL_FOLLOWUP_OK` | Failed-index follow-up healed the remaining ❌ devices |
+| `OUTAGE marker=ADB_PARTIAL_FOLLOWUP_EXHAUSTED` | Follow-up budget used; some indexes still unhealthy; quiet begins |
 | `OUTAGE marker=ADB_RECOVERY_FAILED` | Recovery failed; `causeClass=HOST_ADB_DEAD` or `DEVICES_UNREACHABLE` |
 | `OUTAGE marker=ADB_HOST_SUSPENDED` | Host `adb.exe` still dead after bounded kill-server attempts; queues stay paused; kill-server loops stopped; Telegram alert sent once |
 
@@ -17,8 +20,17 @@
 2. `adb kill-server`, then **force-kill** remaining host `adb.exe` processes.
 3. Recreate the single ddmlib bridge.
 4. Probe each enabled emulator; on ❌ quit+launch that LDPlayer index and poll ADB up to ~60s (staggered).
-5. Resume when any device is healthy; Telegram warns on partial / failed.
-6. **Auto-recovery quiet ~5 min** after every attempt so Connection-reset thrash cannot reopen the breaker every minute. Manual `/adbreboot` bypasses quiet. Failed recovery also uses a **~5 min cooldown** (captures suppressed).
+5. Resume when **any** device is healthy so working profiles are not paused forever.
+6. If still **partial**, run up to **3 failed-index-only** follow-up rounds (backoff ~75s, no host `kill-server` when ADB still looks healthy). Telegram reports heal or exhaust.
+7. **Auto-recovery quiet ~5 min** after the attempt (including follow-up) so Connection-reset thrash cannot reopen the breaker every minute. Manual `/adbreboot` bypasses quiet. Failed recovery (0 healthy) also uses a **~5 min cooldown** (captures suppressed).
+
+### Telegram remote controls
+
+| Command | Behavior |
+|---|---|
+| `/adbreboot` | Full coordinated recovery + failed-index follow-up; live ✅/❌ lines |
+| `/emureboot <index\|profile>` | Quit+launch one slot only; wait for ADB (no host kill-server) |
+| `/adbstatus` | Circuit state, quiet/cooldown remaining, host ADB token, last probe map |
 
 Operator path after `ADB_HOST_SUSPENDED`:
 
@@ -71,3 +83,8 @@ Conclusion: host `adb.exe` crash/init failure is the outage trigger; the breaker
 - Soft `ShellCommandUnresponsive` / offline across Fri–Sun.
 - **Sat ~07:30**: `HOST_ADB_DEAD` with `CreateProcess error=1455` (paging file too small) spawning LDPlayer `adb.exe`, `exit=-1073741502`.
 - Later: `/adbreboot` `DEVICES_UNREACHABLE` 0/7; Main Profile B thrash with `RECOVERY_OK` **2/3** every ~minute until quiet/escalation fixes.
+
+## 2026-12-07 morning (evidence)
+
+- Main Profile B / LDPlayer index **4** (`127.0.0.1:5563`) stayed unhealthy for hours while recovery repeatedly closed on **partial** `1/3`–`2/3` and entered auto-recovery quiet.
+- Follow-up work: failed-index-only retries + `/emureboot` / `/adbstatus` so a single sick emu is not abandoned for the quiet window.

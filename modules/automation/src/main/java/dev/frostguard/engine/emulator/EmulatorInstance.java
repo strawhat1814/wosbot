@@ -158,6 +158,46 @@ public abstract class EmulatorInstance {
     }
 
     /**
+     * Re-probe and escalate only the still-unhealthy indexes without force-killing
+     * host {@code adb.exe}. Used by {@link AdbCircuitBreaker} partial follow-up.
+     */
+    public AdbRecoveryReport recoverFailedIndexesOnly(Collection<String> failedIndexes,
+            java.util.function.BiConsumer<String, Boolean> onDeviceProbed)
+            throws InterruptedException {
+        java.util.function.BiConsumer<String, Boolean> listener =
+                onDeviceProbed == null ? (index, ok) -> {} : onDeviceProbed;
+        Map<String, Boolean> deviceOk = new LinkedHashMap<>();
+        boolean escalatedAny = false;
+        if (failedIndexes != null) {
+            for (String idx : failedIndexes) {
+                if (idx == null || idx.isBlank()) {
+                    continue;
+                }
+                if (escalatedAny) {
+                    sleep(EMU_ESCALATE_STAGGER_MS);
+                }
+                invalidateAllCaches(idx);
+                boolean ok = probe(idx);
+                if (!ok) {
+                    LOG.warn("ADB failed-index follow-up: escalating emulator {}", idx);
+                    ok = escalateEmulatorAndAwaitAdb(idx);
+                    escalatedAny = true;
+                } else {
+                    LOG.info("ADB failed-index follow-up: probe ok for dev {} without relaunch", idx);
+                }
+                deviceOk.put(idx, ok);
+                try {
+                    listener.accept(idx, ok);
+                } catch (Exception e) {
+                    LOG.warn("ADB failed-index probe listener failed for {}: {}",
+                            idx, e.getMessage());
+                }
+            }
+        }
+        return new AdbRecoveryReport(deviceOk);
+    }
+
+    /**
      * Quit + launch one emulator, then poll ADB until {@link #probe} succeeds
      * or {@link #EMU_ESCALATE_TIMEOUT_MS} elapses. Used only during coordinated
      * recovery so a single dead VM does not leave the fleet on a 2/3 "OK".

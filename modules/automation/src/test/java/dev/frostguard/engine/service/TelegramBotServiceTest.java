@@ -13,6 +13,7 @@ import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class TelegramBotServiceTest {
@@ -113,5 +114,30 @@ class TelegramBotServiceTest {
                 System.setProperty(WorkspacePaths.WORKSPACE_PROPERTY, previous);
             }
         }
+    }
+
+    @Test
+    void extractEmuRebootTargetParsesIndexAndProfileArgs() {
+        assertEquals("4", TelegramBotService.extractEmuRebootTarget("/emureboot 4"));
+        assertEquals("main profile b",
+                TelegramBotService.extractEmuRebootTarget("emureboot main profile b"));
+        assertNull(TelegramBotService.extractEmuRebootTarget("/emureboot"));
+        assertNull(TelegramBotService.extractEmuRebootTarget("/adbreboot"));
+    }
+
+    @Test
+    void resolveEmulatorIndexAcceptsSlotOrEnabledProfileName() {
+        AccountDescriptor profileB = new AccountDescriptor(
+                9L, "Main Profile B", "4", true, 1L, 0L, null, "Nami", null, null);
+        AccountDescriptor disabled = new AccountDescriptor(
+                4L, "Dave", "2", false, 1L, 0L, null, "Dave", null, null);
+        List<AccountDescriptor> accounts = List.of(profileB, disabled);
+
+        assertEquals("4", TelegramBotService.resolveEmulatorIndex("4", accounts));
+        assertEquals("4",
+                TelegramBotService.resolveEmulatorIndex("main profile b", accounts));
+        assertEquals("4", TelegramBotService.resolveEmulatorIndex("nami", accounts));
+        assertNull(TelegramBotService.resolveEmulatorIndex("dave", accounts));
+        assertNull(TelegramBotService.resolveEmulatorIndex("missing", accounts));
     }
 }

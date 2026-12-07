@@ -269,6 +269,7 @@ public class EmulatorController {
                 resumeEngine,
                 deviceIndexes,
                 backend::recoverAdbFully,
+                backend::recoverFailedIndexesOnly,
                 backend::getAdbPath,
                 operatorAlert);
     }
@@ -308,6 +309,34 @@ public class EmulatorController {
             return AdbRecoveryReport.empty();
         }
         return backend.circuitBreaker().lastRecoveryReport();
+    }
+
+    /** Circuit / quiet / host ADB snapshot for Telegram {@code /adbstatus}. */
+    public AdbCircuitBreaker.Status adbStatus() {
+        if (backend == null) {
+            return new AdbCircuitBreaker.Status(
+                    AdbCircuitBreaker.State.CLOSED,
+                    0L,
+                    0L,
+                    "",
+                    AdbRecoveryReport.empty(),
+                    "hostAdbProcesses=? hostAdbVersionOk=false hostAdbVersion='uninitialized'");
+        }
+        return backend.circuitBreaker().status();
+    }
+
+    /**
+     * Quit + launch one emulator slot and wait for ADB without killing the host
+     * bridge. Used by Telegram {@code /emureboot}.
+     */
+    public boolean rebootEmulatorSlot(String index) throws InterruptedException {
+        requireBackend();
+        if (index == null || index.isBlank()) {
+            return false;
+        }
+        String trimmed = index.trim();
+        backend.invalidateAllCaches(trimmed);
+        return backend.escalateEmulatorAndAwaitAdb(trimmed);
     }
 
     // --- OCR ---

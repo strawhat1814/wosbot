@@ -30,6 +30,7 @@ class AdbCircuitBreakerTest {
         breaker = new AdbCircuitBreaker();
         breaker.overrideDrainMillisForTest(0L);
         breaker.overrideAutoRecoveryQuietUntilForTest(0L);
+        breaker.overridePartialFollowupBackoffForTest(0L);
         recoverCalls.set(0);
         pauseCalls.set(0);
         resumeCalls.set(0);
@@ -131,6 +132,7 @@ class AdbCircuitBreakerTest {
     @Test
     void anyDeviceSuccessClosesBreakerAndLiveCallbackFiresPerDevice() {
         List<String> live = new ArrayList<>();
+        AtomicInteger followUpCalls = new AtomicInteger();
         breaker.configure(
                 pauseCalls::incrementAndGet,
                 resumeCalls::incrementAndGet,
@@ -143,14 +145,106 @@ class AdbCircuitBreakerTest {
                     ok.put("1", false);
                     onDeviceProbed.accept("1", false);
                     return new AdbRecoveryReport(ok);
-                });
+                },
+                (failed, onDeviceProbed) -> {
+                    followUpCalls.incrementAndGet();
+                    Map<String, Boolean> ok = new LinkedHashMap<>();
+                    for (String idx : failed) {
+                        ok.put(idx, true);
+                        onDeviceProbed.accept(idx, true);
+                    }
+                    return new AdbRecoveryReport(ok);
+                },
+                () -> "",
+                message -> {});
 
         assertTrue(breaker.recoverNow("partial ok", (idx, ok) ->
                 live.add(idx + "=" + ok)));
         assertEquals(AdbCircuitBreaker.State.CLOSED, breaker.state());
-        assertEquals(List.of("0=true", "1=false"), live);
-        assertEquals(1, breaker.lastRecoveryReport().okCount());
+        assertEquals(List.of("0=true", "1=false", "1=true"), live);
+        assertEquals(1, followUpCalls.get());
+        assertEquals(1, resumeCalls.get());
+        assertTrue(breaker.lastRecoveryReport().allHealthy());
+        assertEquals(2, breaker.lastRecoveryReport().okCount());
         assertEquals(2, breaker.lastRecoveryReport().totalCount());
+    }
+
+    @Test
+    void partialFollowUpHealsFailedIndexesWithoutSecondFleetRecover() {
+        List<String> followUpIndexes = new ArrayList<>();
+        List<String> alerts = new ArrayList<>();
+        breaker.configure(
+                pauseCalls::incrementAndGet,
+                resumeCalls::incrementAndGet,
+                () -> List.of("4", "6", "7"),
+                (indexes, onDeviceProbed) -> {
+                    recoverCalls.incrementAndGet();
+                    Map<String, Boolean> ok = new LinkedHashMap<>();
+                    ok.put("4", false);
+                    onDeviceProbed.accept("4", false);
+                    ok.put("6", true);
+                    onDeviceProbed.accept("6", true);
+                    ok.put("7", true);
+                    onDeviceProbed.accept("7", true);
+                    return new AdbRecoveryReport(ok);
+                },
+                (failed, onDeviceProbed) -> {
+                    followUpIndexes.clear();
+                    followUpIndexes.addAll(failed);
+                    Map<String, Boolean> ok = new LinkedHashMap<>();
+                    for (String idx : failed) {
+                        ok.put(idx, true);
+                        onDeviceProbed.accept(idx, true);
+                    }
+                    return new AdbRecoveryReport(ok);
+                },
+                () -> "C:\\fake\\adb.exe",
+                alerts::add);
+
+        assertTrue(breaker.recoverNow("partial heal"));
+        assertEquals(1, recoverCalls.get());
+        assertEquals(List.of("4"), followUpIndexes);
+        assertTrue(breaker.lastRecoveryReport().allHealthy());
+        assertTrue(alerts.stream().anyMatch(a -> a.contains("ADB follow-up healed")));
+        assertTrue(breaker.status().quietRemainingMs() > 0L
+                || breaker.status().state() == AdbCircuitBreaker.State.CLOSED);
+    }
+
+    @Test
+    void exhaustedPartialFollowUpQuietsAndKeepsFailedIndexes() {
+        AtomicInteger followUpCalls = new AtomicInteger();
+        List<String> alerts = new ArrayList<>();
+        breaker.configure(
+                pauseCalls::incrementAndGet,
+                resumeCalls::incrementAndGet,
+                () -> List.of("0", "1"),
+                (indexes, onDeviceProbed) -> {
+                    recoverCalls.incrementAndGet();
+                    Map<String, Boolean> ok = new LinkedHashMap<>();
+                    ok.put("0", true);
+                    onDeviceProbed.accept("0", true);
+                    ok.put("1", false);
+                    onDeviceProbed.accept("1", false);
+                    return new AdbRecoveryReport(ok);
+                },
+                (failed, onDeviceProbed) -> {
+                    followUpCalls.incrementAndGet();
+                    return allFail(failed, onDeviceProbed);
+                },
+                () -> "C:\\fake\\adb.exe",
+                alerts::add);
+
+        assertTrue(breaker.recoverNow("partial stuck"));
+        assertEquals(AdbCircuitBreaker.State.CLOSED, breaker.state());
+        assertEquals(AdbCircuitBreaker.PARTIAL_FOLLOWUP_MAX_ROUNDS, followUpCalls.get());
+        assertEquals(1, breaker.lastRecoveryReport().okCount());
+        assertEquals(List.of("1"), breaker.lastRecoveryReport().failedIndexes());
+        assertTrue(alerts.stream().anyMatch(a -> a.contains("ADB follow-up exhausted")));
+        // Quiet window started after follow-up budget exhausted.
+        assertTrue(breaker.requestRecovery("suppressed while quiet"));
+        assertEquals(1, recoverCalls.get());
+        assertTrue(breaker.recoverNow("telegram /adbreboot"));
+        assertEquals(2, recoverCalls.get());
     }
 
     @Test

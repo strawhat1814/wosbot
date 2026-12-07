@@ -4,6 +4,7 @@ import java.util.ArrayDeque;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.Deque;
+import java.util.List;
 import java.util.Objects;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
@@ -47,6 +48,26 @@ public final class AdbCircuitBreaker {
                 BiConsumer<String, Boolean> onDeviceProbed) throws InterruptedException;
     }
 
+    /**
+     * Escalate only the still-unhealthy indexes (quit + launch + probe) without
+     * force-killing the host ADB bridge. Used after a partial fleet recovery.
+     */
+    @FunctionalInterface
+    public interface FailedIndexRecoveryActions {
+        AdbRecoveryReport recoverFailed(Collection<String> failedIndexes,
+                BiConsumer<String, Boolean> onDeviceProbed) throws InterruptedException;
+    }
+
+    /** Operator-facing snapshot for Telegram {@code /adbstatus}. */
+    public record Status(
+            State state,
+            long quietRemainingMs,
+            long cooldownRemainingMs,
+            String lastOpenReason,
+            AdbRecoveryReport lastReport,
+            String hostLogToken) {
+    }
+
     private static final Logger LOG = LoggerFactory.getLogger(AdbCircuitBreaker.class);
 
     static final int FAILURE_THRESHOLD = 6;
@@ -61,6 +82,10 @@ public final class AdbCircuitBreaker {
     static final long DRAIN_MS = 1_500L;
     /** Kill-server attempts while host ADB looks dead, then SUSPENDED. */
     static final int MAX_HOST_DEAD_RECOVERIES = 2;
+    /** Bounded quit+launch retries for indexes that stayed ❌ after the fleet pass. */
+    static final int PARTIAL_FOLLOWUP_MAX_ROUNDS = 3;
+    /** Backoff between partial follow-up rounds (overridable in tests). */
+    static final long PARTIAL_FOLLOWUP_BACKOFF_MS = 75_000L;
 
     private final ReentrantLock recoveryLock = new ReentrantLock();
     private final Object failureLock = new Object();
@@ -77,12 +102,16 @@ public final class AdbCircuitBreaker {
     private volatile Supplier<Collection<String>> deviceIndexes = Collections::emptyList;
     private volatile AdbRecoveryActions recoveryActions =
             (indexes, onDeviceProbed) -> AdbRecoveryReport.empty();
+    private volatile FailedIndexRecoveryActions failedIndexRecovery =
+            AdbCircuitBreaker::reportFailedIndexesUnchanged;
     private volatile Supplier<String> adbPath = () -> "";
     private volatile Consumer<String> operatorAlert = message -> {};
     /** Live per-device probe callback for the in-flight recovery (Telegram /adbreboot). */
     private volatile BiConsumer<String, Boolean> deviceProbeListener = (index, ok) -> {};
     /** Overridable in tests so recovery coalescing does not sleep the real drain. */
     private volatile long drainMillis = DRAIN_MS;
+    /** Overridable in tests so partial follow-up does not sleep 75s between rounds. */
+    private volatile long partialFollowupBackoffMillis = PARTIAL_FOLLOWUP_BACKOFF_MS;
     /** Overridable in tests to simulate a dead host adb.exe without spawning processes. */
     private volatile Supplier<HostAdbHealthSnapshot.Snapshot> hostProbeOverride;
     private volatile int consecutiveFailedRecoveries;
@@ -94,7 +123,8 @@ public final class AdbCircuitBreaker {
             Runnable resumeEngine,
             Supplier<Collection<String>> deviceIndexes,
             AdbRecoveryActions recoveryActions) {
-        configure(pauseEngine, resumeEngine, deviceIndexes, recoveryActions, () -> "", message -> {});
+        configure(pauseEngine, resumeEngine, deviceIndexes, recoveryActions, null,
+                () -> "", message -> {});
     }
 
     public void configure(Runnable pauseEngine,
@@ -102,7 +132,8 @@ public final class AdbCircuitBreaker {
             Supplier<Collection<String>> deviceIndexes,
             AdbRecoveryActions recoveryActions,
             Supplier<String> adbPath) {
-        configure(pauseEngine, resumeEngine, deviceIndexes, recoveryActions, adbPath, message -> {});
+        configure(pauseEngine, resumeEngine, deviceIndexes, recoveryActions, null,
+                adbPath, message -> {});
     }
 
     public void configure(Runnable pauseEngine,
@@ -111,11 +142,24 @@ public final class AdbCircuitBreaker {
             AdbRecoveryActions recoveryActions,
             Supplier<String> adbPath,
             Consumer<String> operatorAlert) {
+        configure(pauseEngine, resumeEngine, deviceIndexes, recoveryActions, null,
+                adbPath, operatorAlert);
+    }
+
+    public void configure(Runnable pauseEngine,
+            Runnable resumeEngine,
+            Supplier<Collection<String>> deviceIndexes,
+            AdbRecoveryActions recoveryActions,
+            FailedIndexRecoveryActions failedIndexRecovery,
+            Supplier<String> adbPath,
+            Consumer<String> operatorAlert) {
         this.pauseEngine = Objects.requireNonNullElse(pauseEngine, () -> {});
         this.resumeEngine = Objects.requireNonNullElse(resumeEngine, () -> {});
         this.deviceIndexes = Objects.requireNonNullElse(deviceIndexes, Collections::emptyList);
         this.recoveryActions = Objects.requireNonNullElse(
                 recoveryActions, (indexes, onDeviceProbed) -> AdbRecoveryReport.empty());
+        this.failedIndexRecovery = Objects.requireNonNullElse(
+                failedIndexRecovery, AdbCircuitBreaker::reportFailedIndexesUnchanged);
         this.adbPath = Objects.requireNonNullElse(adbPath, () -> "");
         this.operatorAlert = Objects.requireNonNullElse(operatorAlert, message -> {});
     }
@@ -123,6 +167,23 @@ public final class AdbCircuitBreaker {
     /** Last coordinated recovery probe map (emulator index → healthy). */
     public AdbRecoveryReport lastRecoveryReport() {
         return lastRecoveryReport;
+    }
+
+    /** Live circuit / quiet / last-probe snapshot for Telegram {@code /adbstatus}. */
+    public Status status() {
+        long now = System.currentTimeMillis();
+        State current = state();
+        long quietLeft = Math.max(0L, autoRecoveryQuietUntilMs - now);
+        long cooldownLeft = current == State.COOLDOWN
+                ? Math.max(0L, cooldownUntilMs - now)
+                : 0L;
+        return new Status(
+                current,
+                quietLeft,
+                cooldownLeft,
+                lastOpenReason,
+                lastRecoveryReport,
+                probeHostAdb().logToken());
     }
 
     public State state() {
@@ -274,6 +335,11 @@ public final class AdbCircuitBreaker {
         this.autoRecoveryQuietUntilMs = Math.max(0L, epochMs);
     }
 
+    /** Test hook: skip or shorten backoff between partial failed-index follow-up rounds. */
+    void overridePartialFollowupBackoffForTest(long millis) {
+        this.partialFollowupBackoffMillis = Math.max(0L, millis);
+    }
+
     private boolean runRecoveryLocked(String reason, boolean manual) {
         if (!manual && state() == State.COOLDOWN && System.currentTimeMillis() < cooldownUntilMs) {
             LOG.warn("ADB circuit breaker in COOLDOWN until {} — skipping recovery ({})",
@@ -308,6 +374,7 @@ public final class AdbCircuitBreaker {
 
         boolean paused = false;
         boolean keepPausedForSuspend = false;
+        boolean resumedEarly = false;
         recoveryThread.set(Boolean.TRUE);
         try {
             try {
@@ -374,14 +441,26 @@ public final class AdbCircuitBreaker {
                         report.okCount(), report.totalCount(), hostAtClose.logToken());
                 LOG.info("ADB circuit breaker CLOSED — {}/{} device(s) healthy",
                         report.okCount(), report.totalCount());
-                if (report.okCount() < report.totalCount()) {
+
+                // Resume healthy profiles before optional failed-index follow-up.
+                if (paused) {
+                    try {
+                        resumeEngine.run();
+                        resumedEarly = true;
+                    } catch (Exception e) {
+                        LOG.error("Failed to resume queues after partial ADB recovery: {}",
+                                e.getMessage());
+                    }
+                }
+
+                if (!report.allHealthy()) {
                     notifyOperatorAdbTrouble(
                             "⚠️ *ADB recovery partial*\n"
                                     + report.okCount() + "/" + report.totalCount()
-                                    + " devices ready. Failed indexes stay unhealthy;\n"
-                                    + "auto-recovery quiet for "
-                                    + (AUTO_RECOVERY_QUIET_MS / 60_000)
-                                    + " min so thrash cannot reopen the breaker.");
+                                    + " devices ready. Retrying failed indexes only "
+                                    + "(up to " + PARTIAL_FOLLOWUP_MAX_ROUNDS + " rounds)…");
+                    report = runPartialFollowUps(report, probeListener);
+                    lastRecoveryReport = report;
                 }
                 return true;
             }
@@ -405,7 +484,7 @@ public final class AdbCircuitBreaker {
         } finally {
             recoveryThread.set(Boolean.FALSE);
             beginAutoRecoveryQuiet();
-            if (paused && !keepPausedForSuspend) {
+            if (paused && !keepPausedForSuspend && !resumedEarly) {
                 try {
                     resumeEngine.run();
                 } catch (Exception e) {
@@ -413,6 +492,86 @@ public final class AdbCircuitBreaker {
                 }
             }
         }
+    }
+
+    /**
+     * Quit+launch only the ❌ indexes without killing host ADB. Resumes already
+     * happened for healthy devices; quiet starts after this returns.
+     */
+    private AdbRecoveryReport runPartialFollowUps(
+            AdbRecoveryReport initial,
+            BiConsumer<String, Boolean> probeListener) {
+        AdbRecoveryReport report = initial;
+        for (int round = 1; round <= PARTIAL_FOLLOWUP_MAX_ROUNDS; round++) {
+            List<String> failed = report.failedIndexes();
+            if (failed.isEmpty()) {
+                break;
+            }
+            LOG.warn("OUTAGE marker=ADB_PARTIAL_FOLLOWUP round={}/{} failed={}",
+                    round, PARTIAL_FOLLOWUP_MAX_ROUNDS, failed);
+            sleepQuietly(partialFollowupBackoffMillis);
+            if (Thread.currentThread().isInterrupted()) {
+                Thread.currentThread().interrupt();
+                LOG.warn("ADB partial follow-up interrupted at round {}", round);
+                break;
+            }
+            AdbRecoveryReport update;
+            try {
+                update = failedIndexRecovery.recoverFailed(failed, probeListener);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                LOG.warn("ADB partial follow-up interrupted during escalate at round {}", round);
+                break;
+            } catch (Exception e) {
+                LOG.error("ADB partial follow-up round {} failed: {}", round, e.getMessage());
+                continue;
+            }
+            if (update == null) {
+                update = AdbRecoveryReport.empty();
+            }
+            report = AdbRecoveryReport.merge(report, update);
+            lastRecoveryReport = report;
+            if (report.allHealthy()) {
+                LOG.info("OUTAGE marker=ADB_PARTIAL_FOLLOWUP_OK round={} devices={}/{}",
+                        round, report.okCount(), report.totalCount());
+                notifyOperatorAdbTrouble(
+                        "✅ *ADB follow-up healed*\n"
+                                + report.okCount() + "/" + report.totalCount()
+                                + " devices ready after failed-index round " + round + ".");
+                return report;
+            }
+        }
+        if (!report.allHealthy()) {
+            LOG.warn("OUTAGE marker=ADB_PARTIAL_FOLLOWUP_EXHAUSTED devices={}/{} failed={}",
+                    report.okCount(), report.totalCount(), report.failedIndexes());
+            notifyOperatorAdbTrouble(
+                    "⚠️ *ADB follow-up exhausted*\n"
+                            + report.okCount() + "/" + report.totalCount()
+                            + " devices ready. Failed: `" + report.failedIndexes() + "`\n"
+                            + "Auto-recovery quiet for "
+                            + (AUTO_RECOVERY_QUIET_MS / 60_000)
+                            + " min. Use `/emureboot <index>` or `/adbreboot`.");
+        }
+        return report;
+    }
+
+    /** Default failed-index action when not wired: leave ❌ indexes unchanged. */
+    private static AdbRecoveryReport reportFailedIndexesUnchanged(
+            Collection<String> failedIndexes,
+            BiConsumer<String, Boolean> onDeviceProbed) {
+        java.util.Map<String, Boolean> ok = new java.util.LinkedHashMap<>();
+        if (failedIndexes != null) {
+            for (String idx : failedIndexes) {
+                if (idx == null || idx.isBlank()) {
+                    continue;
+                }
+                ok.put(idx, false);
+                if (onDeviceProbed != null) {
+                    onDeviceProbed.accept(idx, false);
+                }
+            }
+        }
+        return new AdbRecoveryReport(ok);
     }
 
     private void beginAutoRecoveryQuiet() {

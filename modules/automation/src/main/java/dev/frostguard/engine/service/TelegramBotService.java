@@ -13,6 +13,7 @@ import java.time.Duration;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.io.FileInputStream;
@@ -211,7 +212,11 @@ public class TelegramBotService implements BotStateListener {
                     }
                 });
             }
-        } else if (text.startsWith("/status") || text.contains("status")) {
+        } else if (text.startsWith("/adbstatus") || text.equals("adbstatus")) {
+            Thread.ofVirtual().start(() -> handleAdbStatusCommand(chatId));
+        } else if (text.startsWith("/emureboot") || text.startsWith("emureboot")) {
+            Thread.ofVirtual().start(() -> handleEmuRebootCommand(chatId, text));
+        } else if (text.startsWith("/status") || text.equals("status")) {
             sendMessage(chatId, botCurrentlyRunning ? "✅ Bot is *running*." : "🔴 Bot is *stopped*.");
         } else if (text.startsWith("/screenshot") || text.contains("screenshot")) {
             sendMessage(chatId, "📸 Capturing screenshots…");
@@ -287,6 +292,10 @@ public class TelegramBotService implements BotStateListener {
                     "Close unused or all configured emulators"));
             cmds.add(objectMapper.createObjectNode().put("command", "adbreboot").put("description",
                     "Pause queues, reboot ADB bridge, resume"));
+            cmds.add(objectMapper.createObjectNode().put("command", "emureboot").put("description",
+                    "Quit+launch one emulator slot (/emureboot 4)"));
+            cmds.add(objectMapper.createObjectNode().put("command", "adbstatus").put("description",
+                    "Show ADB circuit / quiet / last probe status"));
             cmds.add(objectMapper.createObjectNode().put("command", "reboot").put("description",
                     "Restart bot + emulators"));
             cmds.add(objectMapper.createObjectNode().put("command", "help").put("description", "Show help message"));
@@ -328,7 +337,9 @@ public class TelegramBotService implements BotStateListener {
                 + "`/startbot`    — Begin the automation routines\n"
                 + "`/stopbot`     — Pause the automation routines\n"
                 + "`/status`      — Show whether automation is running\n"
-                + "`/adbreboot`   — Pause queues, reboot ADB, resume\n"
+                + "`/adbreboot`   — Pause queues, reboot ADB (+ failed-index follow-up), resume\n"
+                + "`/emureboot`   — Quit+launch one slot (`/emureboot 4` or profile name)\n"
+                + "`/adbstatus`   — ADB circuit state, quiet, last probe map\n"
                 + "`/reboot`      — Restart bot + emulators\n"
                 + "`/closeemus`   — Close unused or all configured emulators\n"
                 + "\n"
@@ -1561,7 +1572,7 @@ public class TelegramBotService implements BotStateListener {
     private void handleAdbRebootCommand(long chatId) {
         try {
             sendMessage(chatId, "🔌 Coordinated ADB recovery — force-kill hung adb, "
-                    + "new bridge, escalate ❌ emulators…");
+                    + "new bridge, escalate ❌ emulators, then failed-index follow-up…");
             Map<String, String> labelByEmu = adbRecoveryDeviceLabels(
                     ProfileService.obtain().fetchAllAccounts());
             EmulatorController emu = EmulatorController.getInstance();
@@ -1571,12 +1582,17 @@ public class TelegramBotService implements BotStateListener {
             });
             AdbRecoveryReport report = emu.lastAdbRecoveryReport();
             if (healthy) {
-                String suffix = report.okCount() < report.totalCount()
-                        ? " Partial — auto-recovery stays quiet ~5 min to avoid thrash."
-                        : "";
-                sendMessage(chatId, "✅ Queues resumed ("
-                        + report.okCount() + "/" + report.totalCount() + " devices ready)."
-                        + suffix);
+                if (report.allHealthy()) {
+                    sendMessage(chatId, "✅ Queues resumed ("
+                            + report.okCount() + "/" + report.totalCount()
+                            + " devices ready).");
+                } else {
+                    sendMessage(chatId, "⚠️ Queues resumed but still partial after follow-up ("
+                            + report.okCount() + "/" + report.totalCount()
+                            + "). Failed: `" + report.failedIndexes() + "`.\n"
+                            + "Auto-recovery quiet ~5 min. Try `/emureboot <index>` "
+                            + "or `/adbreboot` again after the host settles.");
+                }
             } else if (emu.adbCircuitState() == AdbCircuitBreaker.State.SUSPENDED) {
                 sendMessage(chatId, "🚨 HOST ADB still dead — queues stay paused.\n"
                         + "Dismiss `adb.exe` error popups on the PC, or reboot the PC, "
@@ -1590,6 +1606,141 @@ public class TelegramBotService implements BotStateListener {
             logger.error("handleAdbRebootCommand failed", e);
             sendMessage(chatId, "❌ ADB reboot failed: " + e.getMessage());
         }
+    }
+
+    private void handleAdbStatusCommand(long chatId) {
+        try {
+            EmulatorController emu = EmulatorController.getInstance();
+            AdbCircuitBreaker.Status status = emu.adbStatus();
+            AdbRecoveryReport report = status.lastReport();
+            Map<String, String> labelByEmu = adbRecoveryDeviceLabels(
+                    ProfileService.obtain().fetchAllAccounts());
+            StringBuilder body = new StringBuilder();
+            body.append("🔌 *ADB status*\n");
+            body.append("State: `").append(status.state()).append("`\n");
+            body.append("Quiet left: ")
+                    .append(formatDurationSeconds(status.quietRemainingMs())).append('\n');
+            body.append("Cooldown left: ")
+                    .append(formatDurationSeconds(status.cooldownRemainingMs())).append('\n');
+            if (status.lastOpenReason() != null && !status.lastOpenReason().isBlank()) {
+                body.append("Last open reason: `")
+                        .append(status.lastOpenReason()).append("`\n");
+            }
+            body.append(status.hostLogToken()).append('\n');
+            body.append("Last recovery: ")
+                    .append(report.okCount()).append('/').append(report.totalCount())
+                    .append(" healthy\n");
+            if (report.totalCount() == 0) {
+                body.append("_No probe map yet._");
+            } else {
+                for (Map.Entry<String, Boolean> entry : report.deviceOk().entrySet()) {
+                    String label = labelByEmu.getOrDefault(entry.getKey(), "emu " + entry.getKey());
+                    body.append("• ").append(label)
+                            .append(" (`").append(entry.getKey()).append("`) ")
+                            .append(Boolean.TRUE.equals(entry.getValue()) ? "✅" : "❌")
+                            .append('\n');
+                }
+            }
+            sendMessage(chatId, body.toString().trim());
+        } catch (Exception e) {
+            logger.error("handleAdbStatusCommand failed", e);
+            sendMessage(chatId, "❌ ADB status failed: " + e.getMessage());
+        }
+    }
+
+    private void handleEmuRebootCommand(long chatId, String text) {
+        try {
+            String target = extractEmuRebootTarget(text);
+            if (target == null || target.isBlank()) {
+                sendMessage(chatId, "Usage: `/emureboot <index|profile>`\n"
+                        + "Examples: `/emureboot 4` or `/emureboot main profile b`");
+                return;
+            }
+            List<AccountDescriptor> accounts = ProfileService.obtain().fetchAllAccounts();
+            String resolved = resolveEmulatorIndex(target, accounts);
+            if (resolved == null) {
+                sendMessage(chatId, "❌ Unknown emulator/profile: `" + target + "`");
+                return;
+            }
+            String label = adbRecoveryDeviceLabels(accounts)
+                    .getOrDefault(resolved, "emu " + resolved);
+            sendMessage(chatId, "🔁 Rebooting " + label + " (`" + resolved
+                    + "`) — quit + launch, wait for ADB…");
+            EmulatorController.getInstance().initialize();
+            boolean ok = EmulatorController.getInstance().rebootEmulatorSlot(resolved);
+            sendMessage(chatId, ok
+                    ? "✅ " + label + " ADB ready."
+                    : "❌ " + label + " still unreachable. Try `/adbreboot` "
+                            + "or check LDPlayer on the PC.");
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            sendMessage(chatId, "⚠️ Emulator reboot interrupted.");
+        } catch (Exception e) {
+            logger.error("handleEmuRebootCommand failed", e);
+            sendMessage(chatId, "❌ Emulator reboot failed: " + e.getMessage());
+        }
+    }
+
+    /** Strip `/emureboot` prefix; text is already lower-cased by the watcher. */
+    static String extractEmuRebootTarget(String text) {
+        if (text == null) {
+            return null;
+        }
+        String trimmed = text.trim();
+        String withoutSlash = trimmed.startsWith("/") ? trimmed.substring(1) : trimmed;
+        if (!withoutSlash.startsWith("emureboot")) {
+            return null;
+        }
+        String rest = withoutSlash.substring("emureboot".length()).trim();
+        return rest.isEmpty() ? null : rest;
+    }
+
+    /**
+     * Resolve a lower-cased index or profile/character name to an emulator index.
+     * Exact index match wins; otherwise first enabled profile name / character match.
+     */
+    static String resolveEmulatorIndex(String target, List<AccountDescriptor> accounts) {
+        if (target == null || target.isBlank()) {
+            return null;
+        }
+        String needle = target.trim().toLowerCase(Locale.ROOT);
+        if (needle.matches("\\d+")) {
+            return needle;
+        }
+        if (accounts == null) {
+            return null;
+        }
+        for (AccountDescriptor profile : accounts) {
+            if (profile == null || !Boolean.TRUE.equals(profile.getEnabled())) {
+                continue;
+            }
+            String emu = profile.getEmulatorNumber();
+            if (emu == null || emu.isBlank()) {
+                continue;
+            }
+            String name = profile.getName();
+            if (name != null && name.trim().toLowerCase(Locale.ROOT).equals(needle)) {
+                return emu.trim();
+            }
+            String character = profile.getCharacterName();
+            if (character != null && character.trim().toLowerCase(Locale.ROOT).equals(needle)) {
+                return emu.trim();
+            }
+        }
+        return null;
+    }
+
+    private static String formatDurationSeconds(long millis) {
+        if (millis <= 0L) {
+            return "0s";
+        }
+        long seconds = (millis + 999L) / 1000L;
+        if (seconds < 60L) {
+            return seconds + "s";
+        }
+        long minutes = seconds / 60L;
+        long rem = seconds % 60L;
+        return minutes + "m " + rem + "s";
     }
 
     /**
