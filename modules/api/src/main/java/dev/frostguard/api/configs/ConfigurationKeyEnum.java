@@ -171,7 +171,6 @@ public enum ConfigurationKeyEnum {
     FISHING_USE_LANTERN_BOOL                    ("false",   Boolean.class,       ConfigCategory.EVENTS),
     FISHING_USE_STABILIZER_BOOL                 ("false",   Boolean.class,       ConfigCategory.EVENTS),
     FISHING_REQUIRE_SPECIAL_ITEMS_BOOL          ("false",   Boolean.class,       ConfigCategory.EVENTS),
-    FEAST_EVENT_BOOL                            ("false",   Boolean.class,       ConfigCategory.EVENTS),
     HERO_MISSION_EVENT_BOOL                     ("false",   Boolean.class,       ConfigCategory.EVENTS),
     HERO_MISSION_FLAG_INT                       ("0",       Integer.class,       ConfigCategory.EVENTS),
     ENDLESS_TRIAL_EVENT_BOOL                    ("false",   Boolean.class,       ConfigCategory.EVENTS),
