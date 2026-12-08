@@ -25,6 +25,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
 import java.time.Duration;
+import java.time.Instant;
 import java.util.Properties;
 import java.util.concurrent.locks.ReentrantLock;
 
@@ -41,6 +42,8 @@ import java.util.concurrent.locks.ReentrantLock;
  *   /launch_headless — start the main bot JAR without UI
  *   /kill            — terminate the main bot JAR process
  *   /wstatus         — report whether the bot process is alive
+ *   /wadbstatus      — host/ADB/Frostguard diagnostics (never forwards)
+ *   /hoststatus      — alias for /wadbstatus
  *   /whelp           — list all commands
  *
  * Everything else is forwarded to http://127.0.0.1:{localPort}/command.
@@ -160,6 +163,7 @@ public class TelegramWatcher {
     private final String        workspaceId;
     private final HttpClient    httpClient;
     private final ObjectMapper  mapper = new ObjectMapper();
+    private final Instant       startedAt;
 
     private long              lastUpdateId  = -1;
     private volatile Process  botProcess    = null;
@@ -178,6 +182,7 @@ public class TelegramWatcher {
         this.botLauncher   = launcherPath == null || launcherPath.isBlank() ? null : new File(launcherPath);
         this.localPort     = localPort;
         this.workspaceId   = WorkspacePaths.current().identity();
+        this.startedAt     = Instant.now();
         this.httpClient    = HttpClient.newBuilder()
                 .connectTimeout(Duration.ofSeconds(10))
                 .build();
@@ -283,6 +288,8 @@ public class TelegramWatcher {
             handleKill(chatId);
         } else if (text.startsWith("/wstatus")) {
             handleWStatus(chatId);
+        } else if (text.startsWith("/wadbstatus") || text.startsWith("/hoststatus")) {
+            handleWAdbStatus(chatId);
         } else if (text.startsWith("/whelp")) {
             sendMessage(chatId, buildHelpMessage());
         } else {
@@ -457,6 +464,29 @@ public class TelegramWatcher {
         }
     }
 
+    /**
+     * Emergency diagnostics owned entirely by the Watcher. Must never forward
+     * to Frostguard — works when the JVM is dead or wedged.
+     */
+    private void handleWAdbStatus(long chatId) {
+        try {
+            boolean alive = isBotProcessAlive();
+            Long trackedPid = botProcess != null && botProcess.isAlive() ? botProcess.pid() : null;
+            WatcherHostDiagnostics.Snapshot snap = WatcherHostDiagnostics.capture(
+                    startedAt,
+                    alive,
+                    trackedPid,
+                    localPort,
+                    workspaceId,
+                    httpClient,
+                    null);
+            sendMessage(chatId, WatcherHostDiagnostics.formatMarkdown(snap));
+        } catch (Exception e) {
+            logger.error("handleWAdbStatus failed: {}", e.getMessage(), e);
+            sendMessage(chatId, "❌ `/wadbstatus` failed: " + e.getMessage());
+        }
+    }
+
     // ── forwarding ────────────────────────────────────────────────────────────
 
     /**
@@ -591,7 +621,9 @@ public class TelegramWatcher {
               + "`/launch`           — Start the bot app (with UI)\n"
               + "`/launch_headless`  — Start the bot app without UI\n"
               + "`/kill`             — Force-close the bot app\n"
-              + "`/wstatus`          — Check if the bot app is running\n\n"
+              + "`/wstatus`          — Check if the bot app is running\n"
+              + "`/wadbstatus`       — Host/ADB/Frostguard diagnostics (no app needed)\n"
+              + "`/hoststatus`       — Alias for `/wadbstatus`\n\n"
               + "⚙️ *Automation Control* _(requires app running)_\n"
               + "`/startbot`    — Begin the automation routines\n"
               + "`/stopbot`     — Pause the automation routines\n"

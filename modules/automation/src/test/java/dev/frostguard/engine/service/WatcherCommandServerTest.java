@@ -58,6 +58,8 @@ class WatcherCommandServerTest {
                     .build(), HttpResponse.BodyHandlers.ofString());
             assertEquals(200, pid.statusCode());
             assertTrue(pid.body().contains("\"workspaceId\":\"" + workspaceId + "\""));
+            assertTrue(pid.body().contains("\"heartbeatEpochMs\":"));
+            assertTrue(pid.body().contains("\"startedAtEpochMs\":"));
         } finally {
             if (server != null) {
                 server.stop();

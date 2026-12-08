@@ -33,6 +33,8 @@
 | `/adbreboot` | Full coordinated recovery + failed-index follow-up; live ✅/❌ lines |
 | `/emureboot <index\|profile>` | Quit+launch one slot only; wait for ADB (no host kill-server) |
 | `/adbstatus` | Circuit state, quiet/cooldown remaining, host ADB token, last probe map |
+| `/wadbstatus` | **Watcher-owned** host diagnostics (never forwards to Frostguard): watcher uptime, Frostguard process/HTTP/`/pid` heartbeat, ADB count+version, Windows commit pressure, LDPlayer process count, recovery owner placeholder |
+| `/hoststatus` | Alias for `/wadbstatus` |
 
 Operator path after `ADB_HOST_SUSPENDED`:
 

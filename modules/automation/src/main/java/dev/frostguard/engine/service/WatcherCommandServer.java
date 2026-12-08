@@ -124,9 +124,14 @@ public class WatcherCommandServer {
         }
 
         try {
+            long startedAtEpochMs = ProcessHandle.current().info().startInstant()
+                    .map(instant -> instant.toEpochMilli())
+                    .orElse(System.currentTimeMillis());
             String response = mapper.createObjectNode()
                     .put("pid", ProcessHandle.current().pid())
                     .put("workspaceId", workspaceId)
+                    .put("startedAtEpochMs", startedAtEpochMs)
+                    .put("heartbeatEpochMs", System.currentTimeMillis())
                     .toString();
             byte[] responseBytes = response.getBytes(StandardCharsets.UTF_8);
             exchange.sendResponseHeaders(200, responseBytes.length);
