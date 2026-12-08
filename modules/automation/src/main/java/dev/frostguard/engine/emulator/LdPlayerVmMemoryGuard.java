@@ -35,11 +35,11 @@ public final class LdPlayerVmMemoryGuard {
     static final long DEFAULT_CHECK_INTERVAL_MS = 120_000L;
     static final long DEFAULT_COOLDOWN_MS = 45L * 60_000L;
     /** Extra divisor shares for OS / ADB / Frostguard (and spare headroom). */
-    static final int DEFAULT_RESERVE_SHARES = 2;
+    public static final int DEFAULT_RESERVE_SHARES = 2;
     /** Slow-host floor — stay above typical LDPlayer ~6 GB setting. */
-    static final long DEFAULT_AUTO_FLOOR_BYTES = 8L * 1024 * 1024 * 1024;
+    public static final long DEFAULT_AUTO_FLOOR_BYTES = 8L * 1024 * 1024 * 1024;
     /** Fast-host ceiling — trip before multi-slot commit cliffs. */
-    static final long DEFAULT_AUTO_CEILING_BYTES = 15L * 1024 * 1024 * 1024;
+    public static final long DEFAULT_AUTO_CEILING_BYTES = 15L * 1024 * 1024 * 1024;
     private static final long GB = 1024L * 1024L * 1024L;
 
     private static final Pattern LEIDIAN_INDEX = Pattern.compile(
