@@ -34,6 +34,12 @@ public final class LdPlayerVmMemoryGuard {
     static final long DEFAULT_LIMIT_BYTES = 20L * 1024 * 1024 * 1024;
     static final long DEFAULT_CHECK_INTERVAL_MS = 120_000L;
     static final long DEFAULT_COOLDOWN_MS = 45L * 60_000L;
+    /** Extra divisor shares for OS / ADB / Frostguard (and spare headroom). */
+    static final int DEFAULT_RESERVE_SHARES = 2;
+    /** Slow-host floor — stay above typical LDPlayer ~6 GB setting. */
+    static final long DEFAULT_AUTO_FLOOR_BYTES = 8L * 1024 * 1024 * 1024;
+    /** Fast-host ceiling — trip before multi-slot commit cliffs. */
+    static final long DEFAULT_AUTO_CEILING_BYTES = 15L * 1024 * 1024 * 1024;
     private static final long GB = 1024L * 1024L * 1024L;
 
     private static final Pattern LEIDIAN_INDEX = Pattern.compile(
@@ -71,14 +77,45 @@ public final class LdPlayerVmMemoryGuard {
     }
 
     /**
-     * Fair-share private-byte ceiling: {@code hostBytes / (activeEmuCount + 1)}.
-     * The {@code +1} reserves a share for Windows / ADB / Frostguard so N leaking
-     * VMs cannot consume the whole commit budget before a restart fires.
+     * Portable auto limit: {@code clamp(floor, host / (active + reserve), ceiling)}.
+     * Fair-share scales down on small commit budgets; the ceiling keeps whale hosts
+     * from waiting until 30+ GB/slot; the floor avoids restart-thrash near the
+     * normal LDPlayer ~6 GB setting on slow PCs.
+     */
+    public static long autoPrivateLimitBytes(long hostBytes, int activeEmuCount) {
+        return autoPrivateLimitBytes(
+                hostBytes,
+                activeEmuCount,
+                DEFAULT_RESERVE_SHARES,
+                DEFAULT_AUTO_FLOOR_BYTES,
+                DEFAULT_AUTO_CEILING_BYTES);
+    }
+
+    public static long autoPrivateLimitBytes(
+            long hostBytes,
+            int activeEmuCount,
+            int reserveShares,
+            long floorBytes,
+            long ceilingBytes) {
+        long fair = fairShareLimitBytes(hostBytes, activeEmuCount, reserveShares);
+        long floor = Math.max(GB, floorBytes);
+        long ceiling = Math.max(floor, ceilingBytes);
+        return Math.min(ceiling, Math.max(floor, fair));
+    }
+
+    /**
+     * Raw fair-share: {@code hostBytes / (activeEmuCount + reserveShares)}.
+     * {@code reserveShares} defaults to 2 (OS/ADB share + extra headroom).
      */
     public static long fairShareLimitBytes(long hostBytes, int activeEmuCount) {
+        return fairShareLimitBytes(hostBytes, activeEmuCount, DEFAULT_RESERVE_SHARES);
+    }
+
+    public static long fairShareLimitBytes(long hostBytes, int activeEmuCount, int reserveShares) {
         long host = Math.max(GB, hostBytes);
         int active = Math.max(0, activeEmuCount);
-        return Math.max(GB, host / (active + 1L));
+        int reserve = Math.max(1, reserveShares);
+        return Math.max(GB, host / (active + (long) reserve));
     }
 
     /**

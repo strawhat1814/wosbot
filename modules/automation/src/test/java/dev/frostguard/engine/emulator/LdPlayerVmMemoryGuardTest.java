@@ -74,14 +74,30 @@ class LdPlayerVmMemoryGuardTest {
     }
 
     @Test
-    void fairShareLimitDividesHostByActivePlusOne() {
-        // 192 GB commit / (4 emus + 1) = 38.4 GB
-        assertEquals(192L * GB / 5L,
+    void fairShareLimitDividesHostByActivePlusReserve() {
+        // default reserve=2 → 192 GB / (4 + 2) = 32 GB
+        assertEquals(192L * GB / 6L,
                 LdPlayerVmMemoryGuard.fairShareLimitBytes(192L * GB, 4));
-        assertEquals(64L * GB / 2L,
+        assertEquals(192L * GB / 5L,
+                LdPlayerVmMemoryGuard.fairShareLimitBytes(192L * GB, 4, 1));
+        assertEquals(64L * GB / 3L,
                 LdPlayerVmMemoryGuard.fairShareLimitBytes(64L * GB, 1));
-        assertEquals(64L * GB,
-                LdPlayerVmMemoryGuard.fairShareLimitBytes(64L * GB, 0));
+    }
+
+    @Test
+    void autoLimitClampsForWhaleAndSlowHosts() {
+        // Whale host, 4 emus: raw 32 GB → ceiling 15 GB
+        assertEquals(15L * GB,
+                LdPlayerVmMemoryGuard.autoPrivateLimitBytes(192L * GB, 4));
+        // Mid host, 2 emus: 48 / 4 = 12 GB (inside clamp)
+        assertEquals(12L * GB,
+                LdPlayerVmMemoryGuard.autoPrivateLimitBytes(48L * GB, 2));
+        // Slow host, 2 emus: 32 / 4 = 8 GB (on floor)
+        assertEquals(8L * GB,
+                LdPlayerVmMemoryGuard.autoPrivateLimitBytes(32L * GB, 2));
+        // Tiny host, 2 emus: 16 / 4 = 4 GB → floor 8 GB
+        assertEquals(8L * GB,
+                LdPlayerVmMemoryGuard.autoPrivateLimitBytes(16L * GB, 2));
     }
 
     private static final long GB = 1024L * 1024L * 1024L;

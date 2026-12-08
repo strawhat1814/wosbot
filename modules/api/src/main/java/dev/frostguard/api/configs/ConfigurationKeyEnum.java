@@ -331,7 +331,7 @@ public enum ConfigurationKeyEnum {
     // Quit/launch an LDPlayer index when its Ld9BoxHeadless private bytes balloon
     // (overnight leak past the 6 GB setting → host commit 1455). Disabled = no scan.
     EMULATOR_VM_MEMORY_GUARD_BOOL       ("true",        Boolean.class,  ConfigCategory.SYSTEM),
-    // 0 = auto fair-share: hostCommitOrRam / (activeEmuCount + 1). >0 = fixed GB override.
+    // 0 = auto: clamp(8GB, hostCommitOrRam/(active+2), 15GB). >0 = fixed GB override.
     EMULATOR_VM_PRIVATE_LIMIT_GB_INT    ("0",           Integer.class,  ConfigCategory.SYSTEM),
     EMULATOR_VM_MEMORY_CHECK_SEC_INT    ("120",         Integer.class,  ConfigCategory.SYSTEM),
     EMULATOR_VM_MEMORY_COOLDOWN_MIN_INT ("45",          Integer.class,  ConfigCategory.SYSTEM),

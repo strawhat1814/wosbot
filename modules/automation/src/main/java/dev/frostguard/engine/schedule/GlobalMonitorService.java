@@ -241,12 +241,17 @@ public class GlobalMonitorService {
         } else {
             int active = watchedEmulatorIndexes().size();
             long hostBytes = LdPlayerVmMemoryGuard.preferredHostBudgetBytes();
-            limitBytes = LdPlayerVmMemoryGuard.fairShareLimitBytes(hostBytes, active);
+            limitBytes = LdPlayerVmMemoryGuard.autoPrivateLimitBytes(hostBytes, active);
             log.debug(
-                    "VM memory guard auto limit={} GB (hostBudget={} GB / (activeEmus={} + 1))",
+                    "VM memory guard auto limit={} GB (clamp {}-{} GB around hostBudget={} GB / (activeEmus={} + {}))",
                     String.format(Locale.ROOT, "%.1f", limitBytes / (1024.0 * 1024.0 * 1024.0)),
+                    String.format(Locale.ROOT, "%.0f",
+                            LdPlayerVmMemoryGuard.DEFAULT_AUTO_FLOOR_BYTES / (1024.0 * 1024.0 * 1024.0)),
+                    String.format(Locale.ROOT, "%.0f",
+                            LdPlayerVmMemoryGuard.DEFAULT_AUTO_CEILING_BYTES / (1024.0 * 1024.0 * 1024.0)),
                     String.format(Locale.ROOT, "%.1f", hostBytes / (1024.0 * 1024.0 * 1024.0)),
-                    active);
+                    active,
+                    LdPlayerVmMemoryGuard.DEFAULT_RESERVE_SHARES);
         }
         vmMemoryGuard.configure(
                 limitBytes,
