@@ -7,7 +7,7 @@ set "REPO=%REPO:~0,-1%"
 if not defined JAVA_HOME set "JAVA_HOME=C:\Program Files\Eclipse Adoptium\jdk-21.0.11.10-hotspot"
 if not exist "%JAVA_HOME%\bin\java.exe" set "JAVA_HOME=C:\Program Files\Eclipse Adoptium\jdk-21.0.11.10-hotspot"
 set "PATH=%JAVA_HOME%\bin;%PATH%"
-set "WORKSPACE=%USERPROFILE%\.frostguard\workspaces\nightly\default-repaired"
+set "WORKSPACE=%USERPROFILE%\.frostguard\workspaces\nightly\default"
 
 echo.
 echo Quit Frostguard Nightly first if it is using this workspace.
