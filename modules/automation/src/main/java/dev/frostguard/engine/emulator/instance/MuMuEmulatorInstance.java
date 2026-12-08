@@ -91,13 +91,25 @@ public class MuMuEmulatorInstance extends EmulatorInstance {
 
     @Override
     public boolean isRunning(String identifier) {
+        boolean infoSaysRunning = false;
         try {
-            return readRunningState(buildInfoProcess(identifier), STATE_PROBE_TIMEOUT);
+            infoSaysRunning = readRunningState(buildInfoProcess(identifier), STATE_PROBE_TIMEOUT);
         } catch (InterruptedException ie) {
             Thread.currentThread().interrupt();
             log.debug("State probe interrupted for MuMu #{}", identifier);
         } catch (IOException ioe) {
             log.error("Cannot query MuMu state for instance #{}", identifier, ioe);
+        }
+        if (infoSaysRunning) {
+            return true;
+        }
+        // MuMu info can time out or report stopped while MuMuNxDevice.exe is still
+        // alive. Trust the host process for orphan sweeps and close verification.
+        List<Long> hostPids = findDevicePidsByCommandLine(identifier);
+        if (!hostPids.isEmpty()) {
+            log.warn("MuMu info reports stopped/unavailable for instance {} but host device process is alive pids={}",
+                    identifier, hostPids);
+            return true;
         }
         return false;
     }
