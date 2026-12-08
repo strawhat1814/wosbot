@@ -56,9 +56,12 @@ yields `CreateProcess error=1455` on `ldconsole`/`adb`.
 GlobalMonitor (every ~2 min when enabled):
 
 1. Scan host `Ld9BoxHeadless` private bytes; map `--comment leidianN` → emulator index.
-2. If a **monitored** index is ≥ `EMULATOR_VM_PRIVATE_LIMIT_GB_INT` (default **20**):
+2. Limit = fair-share when `EMULATOR_VM_PRIVATE_LIMIT_GB_INT` is **0** (default):
+   `hostCommitOrRam / (activeMonitoredEmus + 1)` (commit limit preferred; physical RAM fallback).
+   Set the config to a positive GB value for a fixed override.
+3. If a **monitored** index is ≥ that limit:
    Telegram warn → `quit` + `launch` that index only.
-3. Per-index cooldown (~45 min) so one leak cannot reboot-loop.
+4. Per-index cooldown (~45 min) so one leak cannot reboot-loop.
 
 Markers: `LDPLAYER_VM_BLOATED`, `LDPLAYER_VM_RESTARTED`.
 

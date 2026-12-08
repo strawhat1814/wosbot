@@ -61,7 +61,8 @@ public class GlobalMonitorService {
             t.setDaemon(true);
             return t;
         });
-        ticker.scheduleWithFixedDelay(this::runCycle, 5, 5, TimeUnit.SECONDS);
+        // 2s — Feast tables only last a few minutes; 5s felt like "other tasks first".
+        ticker.scheduleWithFixedDelay(this::runCycle, 2, 2, TimeUnit.SECONDS);
     }
 
     public static synchronized GlobalMonitorService getInstance() {
@@ -231,11 +232,24 @@ public class GlobalMonitorService {
     }
 
     private void refreshVmGuardConfig() {
-        long limitGb = readIntConfig(ConfigurationKeyEnum.EMULATOR_VM_PRIVATE_LIMIT_GB_INT, 20);
+        long configuredGb = readIntConfig(ConfigurationKeyEnum.EMULATOR_VM_PRIVATE_LIMIT_GB_INT, 0);
         long checkSec = readIntConfig(ConfigurationKeyEnum.EMULATOR_VM_MEMORY_CHECK_SEC_INT, 120);
         long coolMin = readIntConfig(ConfigurationKeyEnum.EMULATOR_VM_MEMORY_COOLDOWN_MIN_INT, 45);
+        long limitBytes;
+        if (configuredGb > 0L) {
+            limitBytes = configuredGb * 1024L * 1024L * 1024L;
+        } else {
+            int active = watchedEmulatorIndexes().size();
+            long hostBytes = LdPlayerVmMemoryGuard.preferredHostBudgetBytes();
+            limitBytes = LdPlayerVmMemoryGuard.fairShareLimitBytes(hostBytes, active);
+            log.debug(
+                    "VM memory guard auto limit={} GB (hostBudget={} GB / (activeEmus={} + 1))",
+                    String.format(Locale.ROOT, "%.1f", limitBytes / (1024.0 * 1024.0 * 1024.0)),
+                    String.format(Locale.ROOT, "%.1f", hostBytes / (1024.0 * 1024.0 * 1024.0)),
+                    active);
+        }
         vmMemoryGuard.configure(
-                Math.max(1L, limitGb) * 1024L * 1024L * 1024L,
+                limitBytes,
                 Math.max(30L, checkSec) * 1_000L,
                 Math.max(5L, coolMin) * 60_000L);
     }

@@ -171,6 +171,7 @@ public enum ConfigurationKeyEnum {
     FISHING_USE_LANTERN_BOOL                    ("false",   Boolean.class,       ConfigCategory.EVENTS),
     FISHING_USE_STABILIZER_BOOL                 ("false",   Boolean.class,       ConfigCategory.EVENTS),
     FISHING_REQUIRE_SPECIAL_ITEMS_BOOL          ("false",   Boolean.class,       ConfigCategory.EVENTS),
+    FEAST_EVENT_BOOL                            ("false",   Boolean.class,       ConfigCategory.EVENTS),
     HERO_MISSION_EVENT_BOOL                     ("false",   Boolean.class,       ConfigCategory.EVENTS),
     HERO_MISSION_FLAG_INT                       ("0",       Integer.class,       ConfigCategory.EVENTS),
     ENDLESS_TRIAL_EVENT_BOOL                    ("false",   Boolean.class,       ConfigCategory.EVENTS),
@@ -331,7 +332,8 @@ public enum ConfigurationKeyEnum {
     // Quit/launch an LDPlayer index when its Ld9BoxHeadless private bytes balloon
     // (overnight leak past the 6 GB setting → host commit 1455). Disabled = no scan.
     EMULATOR_VM_MEMORY_GUARD_BOOL       ("true",        Boolean.class,  ConfigCategory.SYSTEM),
-    EMULATOR_VM_PRIVATE_LIMIT_GB_INT    ("20",          Integer.class,  ConfigCategory.SYSTEM),
+    // 0 = auto fair-share: hostCommitOrRam / (activeEmuCount + 1). >0 = fixed GB override.
+    EMULATOR_VM_PRIVATE_LIMIT_GB_INT    ("0",           Integer.class,  ConfigCategory.SYSTEM),
     EMULATOR_VM_MEMORY_CHECK_SEC_INT    ("120",         Integer.class,  ConfigCategory.SYSTEM),
     EMULATOR_VM_MEMORY_COOLDOWN_MIN_INT ("45",          Integer.class,  ConfigCategory.SYSTEM),
     MEMU_PATH_STRING                    ("",            String.class,   ConfigCategory.SYSTEM),

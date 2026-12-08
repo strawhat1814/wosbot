@@ -1,5 +1,9 @@
 package dev.frostguard.engine.emulator;
 
+import java.io.BufferedReader;
+import java.io.InputStreamReader;
+import java.lang.management.ManagementFactory;
+import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Collection;
@@ -9,6 +13,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.TimeUnit;
 import java.util.function.Supplier;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -29,6 +34,7 @@ public final class LdPlayerVmMemoryGuard {
     static final long DEFAULT_LIMIT_BYTES = 20L * 1024 * 1024 * 1024;
     static final long DEFAULT_CHECK_INTERVAL_MS = 120_000L;
     static final long DEFAULT_COOLDOWN_MS = 45L * 60_000L;
+    private static final long GB = 1024L * 1024L * 1024L;
 
     private static final Pattern LEIDIAN_INDEX = Pattern.compile(
             "(?i)--comment\\s+leidian(\\d+)\\b|\\bleidian(\\d+)\\b");
@@ -62,6 +68,82 @@ public final class LdPlayerVmMemoryGuard {
 
     public long limitBytes() {
         return limitBytes;
+    }
+
+    /**
+     * Fair-share private-byte ceiling: {@code hostBytes / (activeEmuCount + 1)}.
+     * The {@code +1} reserves a share for Windows / ADB / Frostguard so N leaking
+     * VMs cannot consume the whole commit budget before a restart fires.
+     */
+    public static long fairShareLimitBytes(long hostBytes, int activeEmuCount) {
+        long host = Math.max(GB, hostBytes);
+        int active = Math.max(0, activeEmuCount);
+        return Math.max(GB, host / (active + 1L));
+    }
+
+    /**
+     * Prefer Windows commit limit (CreateProcess 1455 domain). Fall back to
+     * physical RAM total when commit counters are unavailable.
+     */
+    public static long preferredHostBudgetBytes() {
+        Optional<Long> commitLimit = readWindowsCommitLimitBytes();
+        if (commitLimit.isPresent() && commitLimit.get() > 0L) {
+            return commitLimit.get();
+        }
+        return readPhysicalTotalBytes();
+    }
+
+    public static Optional<Long> readWindowsCommitLimitBytes() {
+        if (!isWindows()) {
+            return Optional.empty();
+        }
+        String script = String.join(" ",
+                "$m = Get-CimInstance Win32_PerfFormattedData_PerfOS_Memory -ErrorAction SilentlyContinue;",
+                "if ($null -ne $m -and $m.CommitLimit -gt 0) { Write-Output $m.CommitLimit; exit 0 }",
+                "$raw = Get-CimInstance Win32_PerfRawData_PerfOS_Memory -ErrorAction SilentlyContinue;",
+                "if ($null -ne $raw -and $raw.CommitLimit -gt 0) { Write-Output $raw.CommitLimit; exit 0 }",
+                "exit 1");
+        try {
+            ProcessBuilder pb = new ProcessBuilder(
+                    "powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", script);
+            pb.redirectErrorStream(true);
+            Process p = pb.start();
+            boolean finished = p.waitFor(8, TimeUnit.SECONDS);
+            if (!finished) {
+                p.destroyForcibly();
+                return Optional.empty();
+            }
+            String out;
+            try (BufferedReader reader = new BufferedReader(
+                    new InputStreamReader(p.getInputStream(), StandardCharsets.UTF_8))) {
+                out = reader.lines().map(String::trim).filter(s -> !s.isEmpty()).findFirst().orElse("");
+            }
+            if (p.exitValue() != 0 || out.isBlank()) {
+                return Optional.empty();
+            }
+            long limit = Long.parseLong(out.trim());
+            return limit > 0L ? Optional.of(limit) : Optional.empty();
+        } catch (InterruptedException ie) {
+            Thread.currentThread().interrupt();
+            return Optional.empty();
+        } catch (Exception e) {
+            return Optional.empty();
+        }
+    }
+
+    static long readPhysicalTotalBytes() {
+        try {
+            com.sun.management.OperatingSystemMXBean os =
+                    (com.sun.management.OperatingSystemMXBean)
+                            ManagementFactory.getOperatingSystemMXBean();
+            long total = os.getTotalMemorySize();
+            if (total > 0L) {
+                return total;
+            }
+        } catch (Exception ignored) {
+            // fall through
+        }
+        return 32L * GB;
     }
 
     public boolean shouldCheckNow(long nowMs) {

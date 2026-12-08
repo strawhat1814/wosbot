@@ -73,5 +73,16 @@ class LdPlayerVmMemoryGuardTest {
         assertTrue(guard.shouldCheckNow(10_000L + 120_000L));
     }
 
+    @Test
+    void fairShareLimitDividesHostByActivePlusOne() {
+        // 192 GB commit / (4 emus + 1) = 38.4 GB
+        assertEquals(192L * GB / 5L,
+                LdPlayerVmMemoryGuard.fairShareLimitBytes(192L * GB, 4));
+        assertEquals(64L * GB / 2L,
+                LdPlayerVmMemoryGuard.fairShareLimitBytes(64L * GB, 1));
+        assertEquals(64L * GB,
+                LdPlayerVmMemoryGuard.fairShareLimitBytes(64L * GB, 0));
+    }
+
     private static final long GB = 1024L * 1024L * 1024L;
 }
