@@ -43,13 +43,10 @@ public final class CommonGameAreas {
     // ── account / energy panel ───────────────────────────────────────
 
     public static final AreaData PROFILE_AVATAR        = region(24, 24, 61, 61);
-    // White digits on the green pill directly under the chief avatar. The same pill is on
-    // City and World. The box starts to the right of the bolt and stops above the up-arrow.
-    // Measured 2026-10-20: "224" glyphs sit at about x=38..61, y=105..113; the right edge
-    // leaves room for a fourth digit still inside the pill.
+    // The can and stamina value remain in this HUD band in both City and World.
+    public static final AreaData HUD_STAMINA_ENTRY     = region(8, 101, 105, 126);
+    // Local frame fixtures still crop the green pill digits under the avatar.
     public static final AreaData STAMINA_HUD_OCR_AREA  = region(34, 100, 90, 118);
-    // Full green stamina pill (bolt + digits). Tap opens Obtain-more; profile no longer has a
-    // stamina control for this path.
     public static final AreaData STAMINA_HUD_TAP_AREA  = region(20, 96, 100, 122);
     public static final AreaData STAMINA_OCR_AREA      = region(324, 255, 477, 289);
     public static final AreaData SPENT_STAMINA_OCR_AREA = region(540, 1215, 590, 1245);
@@ -269,9 +266,11 @@ public final class CommonGameAreas {
     // slider bar itself.
     public static final AreaData POLAR_LEVEL_DISPLAY = region(565, 1030, 665, 1078);
     public static final AreaData POLAR_SEARCH_BUTTON = region(301, 1200, 412, 1229);
-    // Operator crop 2026-11-12: Special Rewards (N left) banner on Reward Details
-    // (Expert Bonus sits above this; the old (182,499)-(537,573) strip hit that instead).
-    public static final AreaData POLAR_SPECIAL_REWARDS_HEADER = region(207, 801, 515, 856);
+    // Without Expert Bonus, Special Rewards is the first section in the initial Reward Details viewport.
+    public static final AreaData POLAR_SPECIAL_REWARDS_WITHOUT_EXPERT_HEADER = region(35, 510, 685, 565);
+    // When Expert Bonus is active, the Reward Details dialog initially presents both headers here.
+    public static final AreaData POLAR_EXPERT_BONUS_HEADER = region(35, 510, 685, 565);
+    public static final AreaData POLAR_SPECIAL_REWARDS_WITH_EXPERT_HEADER = region(35, 800, 685, 860);
     public static final PointData POLAR_REWARD_DETAILS_CLOSE = point(665, 195);
 
     // ── stamina "Obtain more" dialog ─────────────────────────────────

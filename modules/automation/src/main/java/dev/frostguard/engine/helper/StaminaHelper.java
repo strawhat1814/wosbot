@@ -2,6 +2,8 @@ package dev.frostguard.engine.helper;
 
 import dev.frostguard.api.configs.TpMessageSeverityEnum;
 import dev.frostguard.api.domain.AccountDescriptor;
+import dev.frostguard.api.domain.RawImageData;
+import dev.frostguard.engine.diagnostics.DiagnosticSnapshotStore;
 import dev.frostguard.engine.emulator.EmulatorController;
 import dev.frostguard.engine.input.TapInteractionService;
 import dev.frostguard.engine.input.TapJitterPolicy;
@@ -11,17 +13,19 @@ import dev.frostguard.engine.schedule.StaminaWaitScheduler;
 import dev.frostguard.engine.service.LoggingService;
 import dev.frostguard.engine.service.StaminaService;
 import dev.frostguard.vision.convert.GameTimeUtils;
+import dev.frostguard.vision.convert.ImageConverter;
 import dev.frostguard.vision.convert.RegexNumberParser;
 import dev.frostguard.vision.logging.ProfileContextLogger;
 import dev.frostguard.vision.ocr.ResilientOcrExecutor;
 
+import java.time.Instant;
 import java.time.LocalDateTime;
-import java.util.Objects;
 
 // Orchestrates stamina tracking: OCR reads, regen delay computation,
 // availability gating, item top-ups, and travel time parsing.
 public class StaminaHelper {
 
+    private static final int STAMINA_DIALOG_SETTLE_MS = 1000;
     private static final int STAMINA_OCR_ATTEMPTS = 5;
     private static final long STAMINA_OCR_RETRY_MS = 200L;
 
@@ -39,7 +43,9 @@ public class StaminaHelper {
     private final HudStaminaUi hudStaminaUi;
 
     interface HudStaminaUi {
+        void openStaminaDialog(int settleMs) throws Exception;
         Integer readStamina(int attempts, long retryMs) throws Exception;
+        void cleanup() throws Exception;
     }
 
     public StaminaHelper(EmulatorController emuManager, String emulatorNumber,
@@ -60,28 +66,27 @@ public class StaminaHelper {
             persistence.setStamina(accountKey, observed);
             emitInfo("Obtain-more dialog: synchronized tracked stamina " + tracked + " -> " + observed);
         });
-        this.hudStaminaUi = (attempts, retryMs) -> {
-            // digitsOnly joins split glyphs ("1 41" → 141). The old NUMBER_PATTERN path took only
-            // the first run ("1"), so dual-read preferFuller then kept the truncated raw "41".
-            Integer isolated = numberReader.attemptRecognition(
-                    CommonGameAreas.STAMINA_HUD_OCR_AREA.topLeft(),
-                    CommonGameAreas.STAMINA_HUD_OCR_AREA.bottomRight(),
-                    attempts, retryMs,
-                    CommonOCRSettings.STAMINA_HUD_ISOLATED_SETTINGS,
-                    StaminaHudOcr::hasDigits,
-                    text -> StaminaHudOcr.parseDigits(StaminaHudOcr.digitsOnly(text)));
-            Integer raw = numberReader.attemptRecognition(
-                    CommonGameAreas.STAMINA_HUD_OCR_AREA.topLeft(),
-                    CommonGameAreas.STAMINA_HUD_OCR_AREA.bottomRight(),
-                    attempts, retryMs,
-                    CommonOCRSettings.STAMINA_HUD_SETTINGS,
-                    StaminaHudOcr::hasDigits,
-                    text -> StaminaHudOcr.parseDigits(StaminaHudOcr.digitsOnly(text)));
-            Integer picked = StaminaHudOcr.preferFuller(isolated, raw);
-            if (picked != null && (isolated == null || raw == null || !Objects.equals(isolated, raw))) {
-                emitInfo("HUD stamina OCR candidates isolated=" + isolated + " raw=" + raw + " picked=" + picked);
+        this.hudStaminaUi = new HudStaminaUi() {
+            @Override
+            public void openStaminaDialog(int settleMs) {
+                taps.tapInside(CommonGameAreas.HUD_STAMINA_ENTRY, 1, settleMs);
             }
-            return picked;
+
+            @Override
+            public Integer readStamina(int attempts, long retryMs) {
+                return numberReader.attemptRecognition(
+                        CommonGameAreas.STAMINA_OCR_AREA.topLeft(),
+                        CommonGameAreas.STAMINA_OCR_AREA.bottomRight(),
+                        attempts, retryMs,
+                        CommonOCRSettings.STAMINA_FRACTION_SETTINGS,
+                        RegexNumberParser::hasFractionSyntax,
+                        RegexNumberParser::numerator);
+            }
+
+            @Override
+            public void cleanup() {
+                device.pressBack(deviceSlot);
+            }
         };
     }
 
@@ -100,40 +105,82 @@ public class StaminaHelper {
         this.hudStaminaUi = hudStaminaUi;
     }
 
-    // Reads the green count under the chief avatar. A miss leaves the stored value unchanged.
+    // Reads the stable City/World HUD entry via bounded OCR retries, persists, then closes its dialog.
     public void updateStaminaFromHud() {
-        emitDebug("Reading stamina from the city/world badge");
+        emitDebug("Opening HUD stamina dialog");
         long startMs = System.currentTimeMillis();
 
         try {
+            hudStaminaUi.openStaminaDialog(STAMINA_DIALOG_SETTLE_MS);
+
             Integer reading = hudStaminaUi.readStamina(STAMINA_OCR_ATTEMPTS, STAMINA_OCR_RETRY_MS);
+
             if (reading == null) {
-                emitWarn("HUD stamina unreadable (elapsed " + (System.currentTimeMillis() - startMs) + "ms)");
+                String snapshot = retainStaminaOcrFailureSnapshot();
+                emitWarn("Stamina OCR failed after " + STAMINA_OCR_ATTEMPTS + " attempts (elapsed "
+                        + (System.currentTimeMillis() - startMs) + "ms); " + snapshot);
             } else {
-                emitInfo("HUD stamina read: " + reading);
+                emitInfo("Stamina read: " + reading);
                 persistence.setStamina(accountKey, reading);
             }
         } catch (Exception ex) {
-            emitWarn("HUD stamina read error: " + ex.getMessage());
+            emitWarn("Stamina update error: " + ex.getMessage());
+        } finally {
+            // Safety navigation back
+            try {
+                hudStaminaUi.cleanup();
+            } catch (Exception ex) {
+                emitDebug("Press-back cleanup error: " + ex.getMessage());
+            }
         }
     }
 
     /**
-     * Uses Chief Stamina items until the profile holds at least {@code targetStamina}, opening the
-     * Obtain-more dialog from the City/World HUD stamina pill. The structured result distinguishes
-     * a confirmed item shortage from transient OCR or UI failures so callers can schedule safely.
+     * Uses Chief Stamina items until the HUD holds at least {@code targetStamina}, opening the
+     * Obtain-more dialog from the City or World HUD. The structured result distinguishes a
+     * confirmed item shortage from transient OCR or UI failures so callers can schedule safely.
      *
      * @param itemReserve number of items never to spend
      */
-    public StaminaTopUpResult topUpFromProfile(int targetStamina, int itemReserve) {
-        taps.tapInside(CommonGameAreas.STAMINA_HUD_TAP_AREA, 1, 200);
+    public StaminaTopUpResult topUpFromHud(int targetStamina, int itemReserve) {
+        taps.tapInside(CommonGameAreas.HUD_STAMINA_ENTRY, 1, 200);
         pause(1000);
 
         StaminaTopUpResult result = useItemsInOpenDialog(targetStamina, itemReserve);
-        emitInfo("Closing obtain-more dialog opened from the HUD stamina pill");
-        taps.tapNear(CommonGameAreas.STAMINA_DIALOG_CLOSE, TapJitterPolicy.DEFAULT_POINT_JITTER_RADIUS);
-        pause(800);
+        device.pressBack(deviceSlot);
+        pause(500);
         return result;
+    }
+
+    RawImageData captureStaminaDiagnosticFrame() {
+        return device.captureScreen(deviceSlot);
+    }
+
+    DiagnosticSnapshotStore diagnosticSnapshotStore() {
+        return DiagnosticSnapshotStore.forCurrentWorkspace();
+    }
+
+    boolean diagnosticSnapshotsEnabled() {
+        return diagnosticSnapshotStore().isEnabled();
+    }
+
+    String retainStaminaOcrFailureSnapshot() {
+        if (!diagnosticSnapshotsEnabled()) {
+            return "snapshot=disabled";
+        }
+        try {
+            RawImageData frame = captureStaminaDiagnosticFrame();
+            try {
+                ImageConverter.toBufferedImage(frame);
+            } catch (RuntimeException failure) {
+                return "snapshot=unavailable; reason=capture-returned-no-valid-frame";
+            }
+            return diagnosticSnapshotStore().write(frame, "stamina", "ocr-failed", Instant.now())
+                    .map(path -> "snapshot=" + path)
+                    .orElse("snapshot=unavailable; reason=write-failed");
+        } catch (RuntimeException failure) {
+            return "snapshot=unavailable; reason=" + failure.getClass().getSimpleName();
+        }
     }
 
     /** Same, but for the dialog the game opens itself when a red deploy cost is pressed. */

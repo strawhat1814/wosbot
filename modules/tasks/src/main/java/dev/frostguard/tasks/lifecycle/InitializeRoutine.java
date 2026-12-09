@@ -31,7 +31,6 @@ import dev.frostguard.engine.sharedlogin.SharedLoginHandshakeSession;
 import dev.frostguard.engine.sharedlogin.SharedLoginObservation;
 import dev.frostguard.engine.sharedlogin.SharedLoginPair;
 import dev.frostguard.engine.sharedlogin.SharedLoginPairGate;
-import dev.frostguard.tasks.combat.PolarSpecialRewardsBudget;
 import dev.frostguard.vision.convert.ImageConverter;
 import dev.frostguard.vision.detection.CloseCrossDetector;
 import dev.frostguard.vision.match.OpenCvPatternLocator;
@@ -215,10 +214,7 @@ public class InitializeRoutine extends DelayedTask {
 					return;
 				}
 				logWarning("Shared login was ready but live character does not match; "
-						+ "clearing Polar special-rewards budget and re-handshaking");
-				if (profile.getId() != null) {
-					PolarSpecialRewardsBudget.clearProfile(profile.getId());
-				}
+						+ "re-handshaking");
 			}
 			SharedLoginPairGate.markPending(sharedPair);
 			if (!runSharedLoginHandshake(sharedPair)) {
@@ -1513,7 +1509,7 @@ public class InitializeRoutine extends DelayedTask {
 	 * (recurring=false is already set at the start of execute()).
 	 */
 	private void handleInitializationSuccess() {
-		logInfo("Initialization successful. Reading stamina from the city/world badge.");
+		logInfo("Initialization successful. Reading initial stamina value.");
 		staminaHelper.updateStaminaFromHud();
 		logInfo("Initialization task completed successfully.");
 		notifyInitializeSucceeded();

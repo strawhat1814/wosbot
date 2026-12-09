@@ -1,10 +1,12 @@
 package dev.frostguard.tasks.combat;
 
 import dev.frostguard.api.configs.ConfigurationKeyEnum;
+import dev.frostguard.api.configs.PolarTerrorExpertBonusState;
 import dev.frostguard.api.configs.PolarTerrorMode;
 import dev.frostguard.api.configs.TemplatesEnum;
 import dev.frostguard.api.configs.TpDailyTaskEnum;
 import dev.frostguard.api.domain.AccountDescriptor;
+import dev.frostguard.api.domain.AreaData;
 import dev.frostguard.api.domain.ImageSearchResultData;
 import dev.frostguard.api.domain.MarchSlotState;
 import dev.frostguard.api.domain.PointData;
@@ -18,6 +20,7 @@ import dev.frostguard.engine.nav.SearchConfigConstants;
 import dev.frostguard.engine.schedule.DelayedTask;
 import dev.frostguard.engine.schedule.LaunchPoint;
 import dev.frostguard.tasks.diagnostics.TaskDiagnosticSnapshots;
+import dev.frostguard.engine.service.ConfigService;
 import dev.frostguard.engine.service.TaskManagementService;
 import dev.frostguard.vision.convert.GameTimeUtils;
 
@@ -25,6 +28,7 @@ import java.time.Duration;
 import java.time.LocalDateTime;
 import java.time.temporal.ChronoUnit;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
@@ -99,6 +103,17 @@ private boolean useStaminaItems;
 
 private int staminaItemReserve;
 
+private PolarTerrorExpertBonusState configuredExpertBonusState;
+
+private PolarTerrorExpertBonusState effectiveExpertBonusState;
+
+private boolean rewardDetailsLayoutResolved;
+
+private String specialRewardsFailureSnapshot;
+
+// This exists only for one task visit. The game remains the source of truth at the next visit.
+private PolarSpecialRewardsBudget specialRewardsBudget = new PolarSpecialRewardsBudget();
+
 public PolarTerrorHuntingRoutine(AccountDescriptor profile, TpDailyTaskEnum tpTask) {
         super(profile, tpTask);
     }
@@ -119,12 +134,6 @@ public PolarTerrorHuntingRoutine(AccountDescriptor profile, TpDailyTaskEnum tpTa
         STAMINA_ITEMS_DISABLED,
         STAMINA_ITEMS_INSUFFICIENT,
         STAMINA_REFILL_FAILED
-    }
-
-    private enum SpecialRewardsStatus {
-        AVAILABLE,
-        EXHAUSTED,
-        READ_FAILED
     }
 
 private record RallyLaunchResult(RallyLaunchOutcome outcome, String detail) {
@@ -172,29 +181,6 @@ private record RallyLaunchResult(RallyLaunchOutcome outcome, String detail) {
 
         while (deployedCount < maxMarches) {
 
-            boolean checkSpecialRewards = false;
-            PolarSpecialRewardsBudget.Decision rewards = null;
-            if (limitedHunting) {
-                rewards = PolarSpecialRewardsBudget.decide(profile.getId(), LocalDateTime.now());
-                if (rewards.action() == PolarSpecialRewardsBudget.Action.STOP_FOR_DAY) {
-                    logInfo(routineLogPolarTerrorHuntingLine(
-                            "Special rewards were confirmed at zero. Planning next run after daily reset."));
-                    rescheduleExact(GameTimeUtils.dailyResetTime().plusMinutes(30));
-                    return;
-                }
-                if (rewards.action() == PolarSpecialRewardsBudget.Action.WAIT) {
-                    logInfo(routineLogPolarTerrorHuntingLine(String.format(
-                            "Special rewards budget is spent (%d/%d since %s). Rechecking at %s.",
-                            rewards.quota(),
-                            rewards.quota(),
-                            rewards.checkedAt().format(DATETIME_FORMATTER),
-                            GameTimeUtils.formatCountdown(rewards.resumeAt()))));
-                    reschedule(rewards.resumeAt());
-                    return;
-                }
-                checkSpecialRewards = rewards.action() == PolarSpecialRewardsBudget.Action.INSPECT;
-            }
-
             if (!staminaCouldSupportRally())
                 return;
 
@@ -228,24 +214,11 @@ private record RallyLaunchResult(RallyLaunchOutcome outcome, String detail) {
                 }
             }
 
-            if (limitedHunting && rewards != null) {
-                if (checkSpecialRewards) {
-                    logInfo(routineLogPolarTerrorHuntingLine(
-                            "Special rewards check is due; reading the reward counter before this rally."));
-                } else {
-                    logInfo(routineLogPolarTerrorHuntingLine(String.format(
-                            "Skipping special rewards check; %d of %d left from the check at %s.",
-                            rewards.remaining(),
-                            rewards.quota(),
-                            rewards.checkedAt().format(DATETIME_FORMATTER))));
-                }
-            }
-
             logInfo(routineLogPolarTerrorHuntingLine("Launching rally " + (deployedCount + 1) + " of " + maxMarches +
                     (useFlag ? " with flag #" + currentFlagNumber : " (Equalize fallback)")));
 
             RallyLaunchResult result = launchSingleRallyFlow(
-                    polarTerrorLevel, useFlag, currentFlagNumber, checkSpecialRewards);
+                    polarTerrorLevel, useFlag, currentFlagNumber, limitedHunting);
 
             // Cancelling costs no stamina and the search hands out a different creature, so the
             // cheapest answer to a contested target is to look again right away.
@@ -261,7 +234,7 @@ private record RallyLaunchResult(RallyLaunchOutcome outcome, String detail) {
             if (result.outcome() == RallyLaunchOutcome.NO_SPECIAL_REWARDS) {
                 logInfo(routineLogPolarTerrorHuntingLine(
                         "Zero special rewards left. Planning next run after daily reset."));
-                rescheduleExact(GameTimeUtils.dailyResetTime().plusMinutes(30));
+                reschedule(GameTimeUtils.dailyResetTime().plusMinutes(30));
                 return;
             }
 
@@ -291,26 +264,33 @@ private record RallyLaunchResult(RallyLaunchOutcome outcome, String detail) {
             }
 
             if (!result.success()) {
-                logInfo(routineLogPolarTerrorHuntingLine(String.format(
-                        "Rally attempt %d/%d result=%s detail=%s. Planning next run in %d minutes.",
+                LocalDateTime retryAt = LocalDateTime.now().plusMinutes(RALLY_FAILURE_RETRY_MINUTES);
+                String snapshot = specialRewardsFailureSnapshot != null
+                        ? specialRewardsFailureSnapshot
+                        : TaskDiagnosticSnapshots.capture(
+                                emuManager, EMULATOR_NUMBER, "polarterror", failureSnapshotType(result.outcome()));
+                logWarning(routineLogPolarTerrorHuntingLine(String.format(
+                        "Rally attempt %d/%d result=%s detail=%s. Planning next run at %s; %s.",
                         deployedCount + 1,
                         maxMarches,
                         result.outcome(),
                         result.detail(),
-                        RALLY_FAILURE_RETRY_MINUTES)));
-                reschedule(LocalDateTime.now().plusMinutes(RALLY_FAILURE_RETRY_MINUTES));
+                        retryAt.format(DATETIME_FORMATTER),
+                        snapshot)));
+                reschedule(retryAt);
                 return;
             }
 
             deployedCount++;
             if (limitedHunting) {
-                PolarSpecialRewardsBudget.Snapshot progress = PolarSpecialRewardsBudget.noteSuccessfulRally(profile.getId());
-                if (progress != null && progress.quota() > 0) {
-                    logInfo(routineLogPolarTerrorHuntingLine(String.format(
-                            "Special rewards budget: counted rally %d of %d; %d left before the next hourly check.",
-                            progress.launched(),
-                            progress.quota(),
-                            progress.remaining())));
+                int remainingRewards = specialRewardsBudget.consumeConfirmedRally();
+                logInfo(routineLogPolarTerrorHuntingLine(
+                        "Special rewards visit budget: " + remainingRewards + " left after confirmed rally"));
+                if (remainingRewards == 0) {
+                    logInfo(routineLogPolarTerrorHuntingLine(
+                            "Special rewards visit budget is exhausted after a confirmed rally. Planning next run after daily reset."));
+                    reschedule(GameTimeUtils.dailyResetTime().plusMinutes(30));
+                    return;
                 }
             }
             logInfo(routineLogPolarTerrorHuntingLine("Rally #" + deployedCount + " deployed finished cleanly. Current stamina: "
@@ -392,6 +372,7 @@ private static void registerDeploymentFlow(long profileId, LocalDateTime returnT
 
 private RallyLaunchResult launchSingleRallyFlow(int polarLevel, boolean useFlag, int flagNumber,
                                                 boolean checkSpecialRewards) {
+        specialRewardsFailureSnapshot = null;
         navigationHelper.ensureCorrectScreenLocation(getRequiredStartLocation());
 
         logInfo(routineLogPolarTerrorHuntingLine(String.format("Opening Polar Terror search: level=%s",
@@ -402,21 +383,20 @@ private RallyLaunchResult launchSingleRallyFlow(int polarLevel, boolean useFlag,
         }
 
         if (checkSpecialRewards) {
-            SpecialRewardsInspection rewardsStatus = inspectSpecialRewards();
-            if (rewardsStatus.status() == SpecialRewardsStatus.EXHAUSTED) {
-                PolarSpecialRewardsBudget.recordConfirmedExhausted(profile.getId(), LocalDateTime.now());
-                return fail(RallyLaunchOutcome.NO_SPECIAL_REWARDS,
-                        "The reward details show zero special rewards left");
+            if (specialRewardsBudget.requiresInitialRead()) {
+                Integer rewardsRemaining = inspectSpecialRewards();
+                if (rewardsRemaining == null) {
+                    return fail(RallyLaunchOutcome.SEARCH_FAILED,
+                            "Special rewards could not be checked from the Polar Terror result");
+                }
+                specialRewardsBudget.recordInitialRead(rewardsRemaining);
+                logInfo(routineLogPolarTerrorHuntingLine(
+                        "Special rewards visit budget initialized: " + rewardsRemaining + " left"));
+                if (specialRewardsBudget.isExhausted()) {
+                    return fail(RallyLaunchOutcome.NO_SPECIAL_REWARDS,
+                            "The reward details show zero special rewards left");
+                }
             }
-            if (rewardsStatus.status() == SpecialRewardsStatus.READ_FAILED) {
-                return fail(RallyLaunchOutcome.SEARCH_FAILED,
-                        "Special rewards could not be checked from the Polar Terror result");
-            }
-            PolarSpecialRewardsBudget.recordInspection(
-                    profile.getId(), rewardsStatus.remaining(), LocalDateTime.now());
-            logInfo(routineLogPolarTerrorHuntingLine(String.format(
-                    "Special rewards check: %d left. Counting that many rallies before the next hourly check.",
-                    rewardsStatus.remaining())));
             logInfo(routineLogPolarTerrorHuntingLine(
                     "Special rewards remain; searching from the retained Polar Terror panel."));
             tapInside(
@@ -629,7 +609,7 @@ private boolean staminaCouldSupportRally() {
     }
 
 // A rally must not push stamina below the configured reserve, which is held back for Intel and
-// rallies. With stamina items enabled the shortfall is topped up from the HUD Obtain-more
+// rallies. With stamina items enabled the shortfall is topped up from the profile's Obtain-more
 // dialog instead of waiting out the regeneration, so reserve and item usage stop contradicting.
 private boolean ensureStaminaForRally() {
         int required = requiredStaminaForRally();
@@ -642,7 +622,7 @@ private boolean ensureStaminaForRally() {
                 current, required, minStaminaLevel, MAX_POLAR_RALLY_STAMINA_COST, useStaminaItems)));
 
         if (useStaminaItems) {
-            StaminaTopUpResult result = staminaHelper.topUpFromProfile(required, staminaItemReserve);
+            StaminaTopUpResult result = staminaHelper.topUpFromHud(required, staminaItemReserve);
             switch (PolarStaminaTopUpPolicy.decide(result)) {
                 case CONTINUE:
                     return true;
@@ -681,6 +661,13 @@ private void hydrateConfiguration() {
         Boolean configuredHighestLevel = profile.getConfig(ConfigurationKeyEnum.POLAR_TERROR_HIGHEST_LEVEL_BOOL, Boolean.class);
         this.huntHighestLevel = configuredHighestLevel != null && configuredHighestLevel;
 
+        String configuredLayout = profile.getConfig(
+                ConfigurationKeyEnum.POLAR_TERROR_EXPERT_BONUS_LAYOUT_STRING, String.class);
+        this.configuredExpertBonusState = PolarTerrorExpertBonusState.fromStoredValue(configuredLayout);
+        this.effectiveExpertBonusState = configuredExpertBonusState;
+        this.rewardDetailsLayoutResolved = false;
+        this.specialRewardsBudget = new PolarSpecialRewardsBudget();
+
         this.maxMarches = Math.min(6, Math.max(1, this.maxMarches));
 
         if (huntHighestLevel)
@@ -698,37 +685,78 @@ private void hydrateConfiguration() {
         }
     }
 
-private record SpecialRewardsInspection(SpecialRewardsStatus status, int remaining) {
-    }
-
-private SpecialRewardsInspection inspectSpecialRewards() {
+private Integer inspectSpecialRewards() {
         ImageSearchResultData magnifyingGlass = templateSearchHelper.locatePattern(
                 TemplatesEnum.POLAR_TERROR_TAB_MAGNIFYING_GLASS_ICON,
                 SearchConfigConstants.SINGLE_WITH_RETRIES);
         sleepTask(500);
 
         if (!magnifyingGlass.isFound()) {
-            return new SpecialRewardsInspection(SpecialRewardsStatus.READ_FAILED, 0);
+            return null;
         }
 
         tapInside(magnifyingGlass);
         sleepTask(2000);
 
-        // Reward Details opens with rules + "Special Rewards (N left)" already on screen.
-        // Do not swipe: the old bottom-strip hunt scrolled that banner off the top.
-        Integer remaining = readVisibleSpecialRewardsCount();
+        resolveRewardDetailsLayout();
+        Integer remaining = searchSpecialRewardsValue(rewardDetailsLayout());
+        if (remaining == null) {
+            specialRewardsFailureSnapshot = TaskDiagnosticSnapshots.capture(
+                    emuManager, EMULATOR_NUMBER, "polarterror", "special-rewards-read-failed");
+            logWarning(routineLogPolarTerrorHuntingLine(
+                    "Special Rewards could not be read while Reward Details was open; " + specialRewardsFailureSnapshot));
+        }
         tapNear(CommonGameAreas.POLAR_REWARD_DETAILS_CLOSE);
         sleepTask(500);
-        if (remaining == null) {
-            return new SpecialRewardsInspection(SpecialRewardsStatus.READ_FAILED, 0);
-        }
-        if (remaining <= 0) {
-            return new SpecialRewardsInspection(SpecialRewardsStatus.EXHAUSTED, 0);
-        }
-        return new SpecialRewardsInspection(SpecialRewardsStatus.AVAILABLE, remaining);
+        return remaining;
     }
 
-private Integer readVisibleSpecialRewardsCount() {
+private void resolveRewardDetailsLayout() {
+        if (rewardDetailsLayoutResolved || configuredExpertBonusState != PolarTerrorExpertBonusState.NOT_DEFINED) {
+            return;
+        }
+
+        rewardDetailsLayoutResolved = true;
+        String detected = stringHelper.attemptRecognition(
+                CommonGameAreas.POLAR_EXPERT_BONUS_HEADER,
+                1,
+                0L,
+                CommonOCRSettings.POLAR_EXPERT_BONUS_SETTINGS,
+                text -> text != null && text.toLowerCase(Locale.ROOT).matches(".*expert\\s*bonus.*"),
+                String::trim);
+        PolarRewardDetailsLayout.Resolution resolution = PolarRewardDetailsLayout.resolve(
+                configuredExpertBonusState, detected != null);
+        effectiveExpertBonusState = resolution.effectiveState();
+        if (!resolution.persistExistence()) {
+            logWarning(routineLogPolarTerrorHuntingLine(
+                    "Expert Bonus layout probe was inconclusive; using the no-Expert Special Rewards mapping for this run"));
+            return;
+        }
+
+        if (ConfigService.obtain().writeAccountSetting(
+                profile,
+                ConfigurationKeyEnum.POLAR_TERROR_EXPERT_BONUS_LAYOUT_STRING,
+                PolarTerrorExpertBonusState.EXIST.getDisplayName())) {
+            configuredExpertBonusState = PolarTerrorExpertBonusState.EXIST;
+            logInfo(routineLogPolarTerrorHuntingLine("Expert Bonus layout confirmed and saved for this profile"));
+        } else {
+            logWarning(routineLogPolarTerrorHuntingLine(
+                    "Expert Bonus layout was recognized but could not be saved; using it for this run"));
+        }
+    }
+
+private PolarRewardDetailsLayout.Mapping rewardDetailsLayout() {
+        return PolarRewardDetailsLayout.resolve(effectiveExpertBonusState, false).mapping();
+    }
+
+private Integer searchSpecialRewardsValue(PolarRewardDetailsLayout.Mapping layout) {
+        AreaData headerArea = layout == PolarRewardDetailsLayout.Mapping.CONFIRMED_EXPERT_BONUS
+                ? CommonGameAreas.POLAR_SPECIAL_REWARDS_WITH_EXPERT_HEADER
+                : CommonGameAreas.POLAR_SPECIAL_REWARDS_WITHOUT_EXPERT_HEADER;
+        return readVisibleSpecialRewardsCount(headerArea);
+    }
+
+private Integer readVisibleSpecialRewardsCount(AreaData headerArea) {
         if (templateSearchHelper.locatePattern(
                 TemplatesEnum.POLAR_TERROR_TAB_SPECIAL_REWARDS,
                 SearchConfigConstants.QUICK_SEARCH).isFound()) {
@@ -737,7 +765,7 @@ private Integer readVisibleSpecialRewardsCount() {
         }
 
         Integer count = integerHelper.attemptRecognition(
-                CommonGameAreas.POLAR_SPECIAL_REWARDS_HEADER,
+                headerArea,
                 1,
                 0L,
                 CommonOCRSettings.POLAR_SPECIAL_REWARDS_SETTINGS,
@@ -752,6 +780,10 @@ private Integer readVisibleSpecialRewardsCount() {
             logInfo(routineLogPolarTerrorHuntingLine("Special rewards counter: " + count + " left"));
         }
         return count;
+    }
+
+private String failureSnapshotType(RallyLaunchOutcome outcome) {
+        return "hunt-" + outcome.name().toLowerCase(Locale.ROOT).replace('_', '-');
     }
 
 private boolean openUpPolarsMenu(int polarLevel) {
