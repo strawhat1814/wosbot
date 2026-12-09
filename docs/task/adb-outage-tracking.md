@@ -53,7 +53,7 @@ Overnight `Ld9BoxHeadless` processes can balloon to 40–50 GB private each even
 LDPlayer is set to 6 GB RAM. That drives host **Committed** toward the limit and
 yields `CreateProcess error=1455` on `ldconsole`/`adb`.
 
-GlobalMonitor (every ~2 min when enabled):
+GlobalMonitor (VM scan every ~2 min when enabled; runs even while ADB captures are gated):
 
 1. Scan host `Ld9BoxHeadless` private bytes; map `--comment leidianN` → emulator index.
 2. Limit when `EMULATOR_VM_PRIVATE_LIMIT_GB_INT` is **0** (default):

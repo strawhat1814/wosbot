@@ -128,12 +128,13 @@ public class GlobalMonitorService {
     // ── monitoring loop ─────────────────────────────────────────────
 
     private void runCycle() {
+        // Host VM leaks drive ADB cliffs — keep scanning even while captures are gated.
+        maybeRestartBloatedLdPlayerVm();
         if (!controller.isAdbCaptureAllowed()) {
-            log.debug("GlobalMonitor skipping cycle — ADB circuit breaker={}",
+            log.debug("GlobalMonitor skipping frame cycle — ADB circuit breaker={}",
                     controller.adbCircuitState());
             return;
         }
-        maybeRestartBloatedLdPlayerVm();
         for (MonitoredEntry entry : monitoredProfiles.values()) {
             try {
                 String devIdx = entry.profile.getEmulatorNumber();
