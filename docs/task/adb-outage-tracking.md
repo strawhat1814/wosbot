@@ -51,7 +51,13 @@ Also correlate Windows **Application** log around the same second for:
 
 Overnight `Ld9BoxHeadless` processes can balloon to 40–50 GB private each even when
 LDPlayer is set to 6 GB RAM. That drives host **Committed** toward the limit and
-yields `CreateProcess error=1455` on `ldconsole`/`adb`.
+yields `CreateProcess error=1455` / `0xc000012d` on `ldconsole`/`adb`.
+
+Observed on the daily-driver host (2026-12-10): after the scanner fix, VMs still
+reached the 15 GB auto ceiling in roughly an hour, with live growth samples of
+about **5–15 GiB/h** private while Frostguard was capturing. Continuous
+GlobalMonitor screencaps (formerly every 2s × all profiles) are treated as an
+accelerant; the always-on ticker is **5s**.
 
 GlobalMonitor (VM scan every ~2 min when enabled; runs even while ADB captures are gated):
 

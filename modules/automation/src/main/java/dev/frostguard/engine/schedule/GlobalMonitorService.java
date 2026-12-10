@@ -61,8 +61,10 @@ public class GlobalMonitorService {
             t.setDaemon(true);
             return t;
         });
-        // 2s — Feast tables only last a few minutes; 5s felt like "other tasks first".
-        ticker.scheduleWithFixedDelay(this::runCycle, 2, 2, TimeUnit.SECONDS);
+        // 5s default. A 2s all-profile screencap loop correlated with Ld9BoxHeadless
+        // private growth of ~5–15 GiB/h on this host; keep feast-speed capture local
+        // to a future event-specific path instead of baking it into the always-on ticker.
+        ticker.scheduleWithFixedDelay(this::runCycle, 5, 5, TimeUnit.SECONDS);
     }
 
     public static synchronized GlobalMonitorService getInstance() {
