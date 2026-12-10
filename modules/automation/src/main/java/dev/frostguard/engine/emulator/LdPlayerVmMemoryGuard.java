@@ -6,6 +6,7 @@ import java.lang.management.ManagementFactory;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.Base64;
 import java.util.Collection;
 import java.util.Comparator;
 import java.util.List;
@@ -275,27 +276,38 @@ public final class LdPlayerVmMemoryGuard {
         if (!isWindows()) {
             return List.of();
         }
-        String script = String.join(" ",
-                "Get-CimInstance Win32_Process -Filter \"Name='Ld9BoxHeadless.exe'\" | ForEach-Object {",
-                "  $proc = Get-Process -Id $_.ProcessId -ErrorAction SilentlyContinue;",
-                "  if ($null -eq $proc) { return };",
-                "  $m = [regex]::Match([string]$_.CommandLine, 'leidian(\\d+)');",
-                "  if (-not $m.Success) { return };",
-                "  Write-Output ($m.Groups[1].Value + '|' + $proc.PrivateMemorySize64 + '|' + $_.ProcessId)",
+        // Use -EncodedCommand so nested CIM/filter quotes cannot be stripped by the
+        // process command line. The old -Filter "Name='…'" form returned zero rows
+        // in practice, so bloated VMs never tripped the guard.
+        String script = String.join("\n",
+                "Get-Process -Name 'Ld9BoxHeadless' -ErrorAction SilentlyContinue | ForEach-Object {",
+                "  $id = $_.Id",
+                "  $private = [int64]$_.PrivateMemorySize64",
+                "  $cim = Get-CimInstance Win32_Process -Filter (\"ProcessId=$id\") -ErrorAction SilentlyContinue",
+                "  if ($null -eq $cim) { return }",
+                "  $m = [regex]::Match([string]$cim.CommandLine, 'leidian(\\d+)')",
+                "  if (-not $m.Success) { return }",
+                "  Write-Output ($m.Groups[1].Value + '|' + $private + '|' + $id)",
                 "}");
+        String encoded = Base64.getEncoder().encodeToString(script.getBytes(StandardCharsets.UTF_16LE));
         try {
             BoundedProcessRunner.ProcessResult result = BoundedProcessRunner.run(
                     new ProcessBuilder(
                             "powershell.exe",
                             "-NoProfile",
                             "-ExecutionPolicy", "Bypass",
-                            "-Command", script),
+                            "-EncodedCommand", encoded),
                     Duration.ofSeconds(20));
             if (result.timedOut()) {
                 LOG.warn("LDPlayer VM memory scan timed out");
                 return List.of();
             }
-            return parseSampleLines(result.output());
+            List<VmSample> samples = parseSampleLines(result.output());
+            if (samples.isEmpty() && result.exitCode() != 0) {
+                LOG.warn("LDPlayer VM memory scan empty exit={} out={}",
+                        result.exitCode(), abbreviate(result.output()));
+            }
+            return samples;
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             return List.of();
@@ -303,6 +315,14 @@ public final class LdPlayerVmMemoryGuard {
             LOG.warn("LDPlayer VM memory scan error: {}", e.getMessage());
             return List.of();
         }
+    }
+
+    private static String abbreviate(String text) {
+        if (text == null || text.isBlank()) {
+            return "";
+        }
+        String t = text.replace('\r', ' ').replace('\n', ' ').trim();
+        return t.length() <= 160 ? t : t.substring(0, 160) + "...";
     }
 
     private static boolean isWindows() {

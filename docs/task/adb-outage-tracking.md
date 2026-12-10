@@ -55,7 +55,9 @@ yields `CreateProcess error=1455` on `ldconsole`/`adb`.
 
 GlobalMonitor (VM scan every ~2 min when enabled; runs even while ADB captures are gated):
 
-1. Scan host `Ld9BoxHeadless` private bytes; map `--comment leidianN` → emulator index.
+1. Scan host `Ld9BoxHeadless` private bytes via PowerShell `-EncodedCommand`
+   (plain `-Filter "Name=…"` was returning zero rows, so the guard never fired);
+   map `--comment leidianN` → emulator index.
 2. Limit when `EMULATOR_VM_PRIVATE_LIMIT_GB_INT` is **0** (default):
    `clamp(8 GB, hostCommitOrRam / (activeMonitoredEmus + 2), 15 GB)`
    (commit limit preferred; physical RAM fallback). Ceiling trips whale hosts early;

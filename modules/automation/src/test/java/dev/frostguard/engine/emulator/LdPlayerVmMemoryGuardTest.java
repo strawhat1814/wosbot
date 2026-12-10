@@ -25,6 +25,7 @@ class LdPlayerVmMemoryGuardTest {
         List<LdPlayerVmMemoryGuard.VmSample> samples = LdPlayerVmMemoryGuard.parseSampleLines(
                 "5|53687091200|13040\n"
                         + "not-a-sample\n"
+                        + "#< CLIXML\n"
                         + "6|45097156608|16316\n");
         assertEquals(2, samples.size());
         assertEquals("5", samples.get(0).index());

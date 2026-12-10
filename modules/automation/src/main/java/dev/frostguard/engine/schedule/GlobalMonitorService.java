@@ -161,10 +161,11 @@ public class GlobalMonitorService {
             return;
         }
         long now = System.currentTimeMillis();
-        refreshVmGuardConfig();
         if (!vmMemoryGuard.shouldCheckNow(now)) {
             return;
         }
+        // Refresh only on scan ticks — commit-limit PowerShell is too heavy for the 2s loop.
+        refreshVmGuardConfig();
         Set<String> watched = watchedEmulatorIndexes();
         if (watched.isEmpty()) {
             vmMemoryGuard.selectRestart(Set.of(), now);
