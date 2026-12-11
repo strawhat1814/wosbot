@@ -39,8 +39,14 @@ public final class LdPlayerVmMemoryGuard {
     public static final int DEFAULT_RESERVE_SHARES = 2;
     /** Slow-host floor — stay above typical LDPlayer ~6 GB setting. */
     public static final long DEFAULT_AUTO_FLOOR_BYTES = 8L * 1024 * 1024 * 1024;
-    /** Fast-host ceiling — trip before multi-slot commit cliffs. */
-    public static final long DEFAULT_AUTO_CEILING_BYTES = 15L * 1024 * 1024 * 1024;
+    /**
+     * Fast-host ceiling — trip before multi-slot commit cliffs, but stay above the
+     * normal long-run LDPlayer private working set (~15–18 GB on this game). A 15 GB
+     * ceiling caused near-hourly quit/launch thrash on whale hosts; 32 GB still fires
+     * well before the 40–50+ GB leak cliffs while matching fair-share on a ~192 GB
+     * commit budget with four active emulators.
+     */
+    public static final long DEFAULT_AUTO_CEILING_BYTES = 32L * 1024 * 1024 * 1024;
     private static final long GB = 1024L * 1024L * 1024L;
 
     private static final Pattern LEIDIAN_INDEX = Pattern.compile(
@@ -80,8 +86,8 @@ public final class LdPlayerVmMemoryGuard {
     /**
      * Portable auto limit: {@code clamp(floor, host / (active + reserve), ceiling)}.
      * Fair-share scales down on small commit budgets; the ceiling keeps whale hosts
-     * from waiting until 30+ GB/slot; the floor avoids restart-thrash near the
-     * normal LDPlayer ~6 GB setting on slow PCs.
+     * from waiting until extreme per-slot leaks; the floor avoids restart-thrash near
+     * the normal LDPlayer ~6 GB setting on slow PCs.
      */
     public static long autoPrivateLimitBytes(long hostBytes, int activeEmuCount) {
         return autoPrivateLimitBytes(

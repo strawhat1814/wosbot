@@ -87,9 +87,12 @@ class LdPlayerVmMemoryGuardTest {
 
     @Test
     void autoLimitClampsForWhaleAndSlowHosts() {
-        // Whale host, 4 emus: raw 32 GB → ceiling 15 GB
-        assertEquals(15L * GB,
+        // Whale host, 4 emus: raw 32 GB → at ceiling 32 GB (not the old 15 GB thrash)
+        assertEquals(32L * GB,
                 LdPlayerVmMemoryGuard.autoPrivateLimitBytes(192L * GB, 4));
+        // Whale host, 2 emus: raw 48 GB → ceiling 32 GB
+        assertEquals(32L * GB,
+                LdPlayerVmMemoryGuard.autoPrivateLimitBytes(192L * GB, 2));
         // Mid host, 2 emus: 48 / 4 = 12 GB (inside clamp)
         assertEquals(12L * GB,
                 LdPlayerVmMemoryGuard.autoPrivateLimitBytes(48L * GB, 2));

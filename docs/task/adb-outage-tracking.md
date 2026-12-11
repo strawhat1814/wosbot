@@ -65,9 +65,11 @@ GlobalMonitor (VM scan every ~2 min when enabled; runs even while ADB captures a
    (plain `-Filter "Name=…"` was returning zero rows, so the guard never fired);
    map `--comment leidianN` → emulator index.
 2. Limit when `EMULATOR_VM_PRIVATE_LIMIT_GB_INT` is **0** (default):
-   `clamp(8 GB, hostCommitOrRam / (activeMonitoredEmus + 2), 15 GB)`
-   (commit limit preferred; physical RAM fallback). Ceiling trips whale hosts early;
-   floor protects slow PCs from restart-thrash near the ~6 GB LDPlayer setting.
+   `clamp(8 GB, hostCommitOrRam / (activeMonitoredEmus + 2), 32 GB)`
+   (commit limit preferred; physical RAM fallback). Ceiling still trips before
+   40–50+ GB leak cliffs on whale hosts; the old 15 GB ceiling matched normal
+   long-run private working set and caused near-hourly quit/launch thrash.
+   Floor protects slow PCs from restart-thrash near the ~6 GB LDPlayer setting.
    Set the config to a positive GB value for a fixed override.
 3. If a **monitored** index is ≥ that limit:
    Telegram warn → `quit` + `launch` that index only.
