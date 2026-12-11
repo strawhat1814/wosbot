@@ -511,12 +511,22 @@ public class EmulatorController {
                 holdingSlot = true;
                 return;
             }
-            // queue
+            // queue — Bear-window waiters outrank profile priority so a yielded
+            // slot goes to participation, not the highest-priority non-Bear head.
             QueuedEmulatorTask ticket = new QueuedEmulatorTask(self, profile);
             queue.add(ticket);
             LOG.info("{} queued (slots {}/{})", profile.getName(), slots.size(), maxSlots);
-            boolean askBearYield = BearTrapParticipationSchedule.isSelectedWindowOpen(profile);
             while (true) {
+                boolean inBearWindow = BearTrapParticipationSchedule.isSelectedWindowOpen(profile);
+                if (inBearWindow != ticket.hasBearParticipationBoost()) {
+                    queue.remove(ticket);
+                    ticket.setBearParticipationBoost(inBearWindow);
+                    queue.add(ticket);
+                    if (inBearWindow) {
+                        LOG.info("{} Bear window open — boosted to head of slot queue",
+                                profile.getName());
+                    }
+                }
                 boolean atHead = queue.peek() == ticket;
                 boolean room = slots.size() < maxSlots;
                 boolean free = !devConflict(devIdx, self) && !coolingDown(devIdx);
@@ -526,7 +536,7 @@ public class EmulatorController {
                     if (head != null && devConflict(head.getEmulatorNumber(), head.getThread())) break;
                 }
                 // Unlock before yield notify so holders can releaseEmulatorSlot without deadlock.
-                if (askBearYield) {
+                if (inBearWindow) {
                     lock.unlock();
                     try {
                         requestBearSlotYield(profile);
