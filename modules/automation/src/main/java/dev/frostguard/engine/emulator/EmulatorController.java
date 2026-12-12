@@ -144,6 +144,20 @@ public class EmulatorController {
     public boolean isGameInstalled(String i)              { requireBackend(); return backend.isAppInstalled(i, GAME.getPackageName()); }
 
     /**
+     * Wait until ADB shell answers after the emulator process is up.
+     * Call before {@link #isGameInstalled(String)} on cold boots.
+     */
+    public boolean waitUntilAdbReady(String i) {
+        requireBackend();
+        return backend.waitUntilAdbReady(i);
+    }
+
+    public boolean waitUntilAdbReady(String i, java.time.Duration timeout) {
+        requireBackend();
+        return backend.waitUntilAdbReady(i, timeout);
+    }
+
+    /**
      * Launches an emulator instance, serializing concurrent boots.
      *
      * <p>Only one emulator may boot at a time across all profile threads. After a successful

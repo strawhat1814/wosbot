@@ -35,6 +35,21 @@ class EmulatorInstanceCooldownRecoveryTest {
         assertEquals(0, launches.get(), "must not relaunch LDPlayer during ADB cooldown");
     }
 
+    @Test
+    void withRetriesSkipsEmulatorRestartForInstalledStartupProbe() {
+        AtomicInteger closes = new AtomicInteger();
+        AtomicInteger launches = new AtomicInteger();
+        CooldownHarness harness = new CooldownHarness(closes, launches);
+
+        ADBConnectionException thrown = assertThrows(
+                ADBConnectionException.class,
+                () -> harness.invokeWithRetries("0", "installed"));
+
+        assertTrue(thrown.getMessage().contains("emulator restart skipped for startup probe"));
+        assertEquals(0, closes.get(), "installed probe must not quit LDPlayer");
+        assertEquals(0, launches.get(), "installed probe must not relaunch LDPlayer");
+    }
+
     private static final class CooldownHarness extends EmulatorInstance {
         private final AtomicInteger closes;
         private final AtomicInteger launches;
@@ -68,6 +83,11 @@ class EmulatorInstanceCooldownRecoveryTest {
         @Override
         public boolean isRunning(String idx) {
             return true;
+        }
+
+        @Override
+        protected com.android.ddmlib.IDevice findDevice(String idx) {
+            return null; // fail fast — exercise recovery policy, not bridge waits
         }
 
         void invokeWithRetries(String idx, String tag) {

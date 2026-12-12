@@ -183,6 +183,9 @@ public class InitializeRoutine extends DelayedTask {
 		setRecurring(false);
 
 		ensureEmulatorRunning();
+		if (!ensureAdbReady()) {
+			return;
+		}
 		ensureGameInstalled();
 		ensureGameRunning();
 
@@ -290,6 +293,27 @@ public class InitializeRoutine extends DelayedTask {
 			checkPreemption.run();
 			retryDelay.run();
 		}
+	}
+
+	/**
+	 * After {@link #ensureEmulatorRunning()}, wait until ADB shell answers.
+	 * {@code ldconsole isrunning} is true while Android is still booting (or stuck
+	 * at 30% / InvalidMachine); probing {@code pm} immediately opens the ADB
+	 * circuit and can quit/launch half-ready VMs.
+	 *
+	 * @return {@code false} when ADB stayed down — Initialize rescheduled
+	 */
+	private boolean ensureAdbReady() {
+		logInfo("Waiting for ADB (emulator process is up; Android may still be booting)...");
+		if (emuManager.waitUntilAdbReady(EMULATOR_NUMBER)) {
+			lastVerifiedStartupState = "ADB ready";
+			logInfo("ADB ready.");
+			return true;
+		}
+		logWarning("ADB not ready after emulator process started; retrying Initialize in 30s.");
+		setRecurring(true);
+		reschedule(LocalDateTime.now().plusSeconds(30));
+		return false;
 	}
 
 	/**

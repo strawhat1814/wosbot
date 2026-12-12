@@ -454,7 +454,15 @@ public abstract class EmulatorInstance {
             throw unavailableDuringBreaker(tag, idx);
         }
 
-        // Phase 2: emulator restart
+        // Phase 2: emulator restart — never for early-boot package probes.
+        // "installed" runs right after ldconsole says running; quit+launch there
+        // stacks InvalidMachine / stuck-boot on half-ready LDPlayer instances.
+        if (!allowsEmulatorRestartRecovery(tag)) {
+            throw new ADBConnectionException(
+                    "Exhausted retries for " + tag + " on " + idx
+                            + " (emulator restart skipped for startup probe)");
+        }
+
         if (Thread.currentThread().isInterrupted())
             throw new ADBConnectionException("Interrupted before recovery for " + tag);
         LOG.warn("Recovering emulator for {} on dev {}", tag, idx);
@@ -466,6 +474,14 @@ public abstract class EmulatorInstance {
         if (result != null) return result;
 
         throw new ADBConnectionException("Exhausted retries for " + tag + " on " + idx);
+    }
+
+    /** Tags that must not quit/launch the emulator when ADB is merely slow to appear. */
+    static boolean allowsEmulatorRestartRecovery(String tag) {
+        if (tag == null || tag.isBlank()) {
+            return true;
+        }
+        return !"installed".equalsIgnoreCase(tag.trim());
     }
 
     private ADBConnectionException unavailableDuringBreaker(String tag, String idx) {
@@ -486,7 +502,9 @@ public abstract class EmulatorInstance {
             try {
                 IDevice d = findDevice(idx);
                 if (d == null) {
-                    if (i == RETRY_CEILING / 2 && circuitBreaker.isCaptureAllowed()) {
+                    if (i == RETRY_CEILING / 2
+                            && circuitBreaker.isCaptureAllowed()
+                            && allowsEmulatorRestartRecovery(tag)) {
                         requestCoordinatedAdbRecovery("device absent mid-retry for " + tag);
                     }
                     sleep(INTER_RETRY_MS / 2);
@@ -500,7 +518,9 @@ public abstract class EmulatorInstance {
             } catch (Exception e) {
                 LOG.warn("{}Attempt {}/{} for {}: {}", prefix, i, RETRY_CEILING, tag, e.getMessage());
                 circuitBreaker.recordFailure(e.getMessage());
-                if (i >= RETRY_CEILING - 2 && circuitBreaker.isCaptureAllowed()) {
+                if (i >= RETRY_CEILING - 2
+                        && circuitBreaker.isCaptureAllowed()
+                        && allowsEmulatorRestartRecovery(tag)) {
                     requestCoordinatedAdbRecovery("retries exhausted for " + tag + ": " + e.getMessage());
                     sleep(INTER_RETRY_MS);
                 } else {
@@ -512,6 +532,14 @@ public abstract class EmulatorInstance {
     }
 
     // --- ADB health check ---
+
+    /**
+     * Default bound for {@link #waitUntilAdbReady(String)} after {@code ldconsole}
+     * reports running but Android/ADB is still coming up (cold LDPlayer boot).
+     */
+    public static final Duration DEFAULT_ADB_READY_TIMEOUT = Duration.ofMinutes(3);
+    /** Poll while waiting for first ADB shell after the emulator process appears. */
+    static final long ADB_READY_POLL_MS = 2_000L;
 
     public boolean performAdbHealthCheck(String idx) {
         LOG.info("ADB health check for dev {}", idx);
@@ -527,6 +555,46 @@ public abstract class EmulatorInstance {
         return probe(idx);
     }
 
+    /**
+     * Block until a soft ADB shell probe succeeds, or {@code timeout} elapses.
+     * Used after the emulator <em>process</em> is up and before {@code pm}/package
+     * checks. Does not open the circuit breaker or quit/launch the emulator —
+     * those recoveries thrash half-booted LDPlayer instances.
+     */
+    public boolean waitUntilAdbReady(String idx) {
+        return waitUntilAdbReady(idx, DEFAULT_ADB_READY_TIMEOUT);
+    }
+
+    public boolean waitUntilAdbReady(String idx, Duration timeout) {
+        Duration bound = timeout == null || timeout.isNegative() || timeout.isZero()
+                ? DEFAULT_ADB_READY_TIMEOUT
+                : timeout;
+        long deadline = System.currentTimeMillis() + bound.toMillis();
+        int attempts = 0;
+        LOG.info("Waiting up to {}s for ADB on dev {} (emulator process may be up before Android)",
+                bound.toSeconds(), idx);
+        while (System.currentTimeMillis() < deadline) {
+            if (Thread.currentThread().isInterrupted()) {
+                Thread.currentThread().interrupt();
+                return false;
+            }
+            if (!circuitBreaker.isTransportAllowed()) {
+                LOG.warn("ADB ready wait aborted for dev {} — circuit breaker={}",
+                        idx, circuitBreaker.state());
+                return false;
+            }
+            attempts++;
+            if (softProbe(idx)) {
+                LOG.info("ADB ready on dev {} after {} soft probe(s)", idx, attempts);
+                return true;
+            }
+            sleep(ADB_READY_POLL_MS);
+        }
+        LOG.warn("ADB not ready on dev {} after {}s ({} soft probes)",
+                idx, bound.toSeconds(), attempts);
+        return false;
+    }
+
     /** Package-visible so recovery escalate unit tests can stub device readiness. */
     boolean probe(String idx) {
         try {
@@ -537,6 +605,62 @@ public abstract class EmulatorInstance {
             d.executeShellCommand("echo adb_ok", r, 5000, TimeUnit.MILLISECONDS);
             return r.getOutput().trim().contains("adb_ok");
         } catch (Exception e) { return false; }
+    }
+
+    /**
+     * Like {@link #probe(String)} but never records circuit failures or requests
+     * coordinated recovery — safe to poll during cold boot.
+     */
+    boolean softProbe(String idx) {
+        try {
+            invalidateDeviceCache(idx);
+            waitForBridge();
+            String serial = getDeviceSerial(idx);
+            IDevice d = scan(serial);
+            if (d == null) {
+                softAdbConnect(serial);
+                d = scan(serial);
+            }
+            if (d == null || !d.isOnline()) {
+                return false;
+            }
+            CollectingOutputReceiver r = new CollectingOutputReceiver();
+            d.executeShellCommand("echo adb_ok", r, 5000, TimeUnit.MILLISECONDS);
+            return r.getOutput().trim().contains("adb_ok");
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return false;
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    /** {@code adb connect} without {@link AdbCircuitBreaker#recordFailure}. */
+    private boolean softAdbConnect(String serial) {
+        if (Thread.currentThread().isInterrupted()) {
+            return false;
+        }
+        if (!circuitBreaker.isTransportAllowed()) {
+            return false;
+        }
+        try {
+            String ep = serial.startsWith("emulator-") ? "127.0.0.1:" + serial.substring(9) : serial;
+            BoundedProcessRunner.ProcessResult result = BoundedProcessRunner.run(
+                    new ProcessBuilder(adbPath(), "connect", ep)
+                            .directory(new File(adbPath()).getParentFile()),
+                    ADB_CONNECT_TIMEOUT);
+            if (result.timedOut()) {
+                return false;
+            }
+            String output = result.output();
+            return result.exitCode() == 0
+                    && (output.contains("connected") || output.contains("already connected"));
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return false;
+        } catch (Exception e) {
+            return false;
+        }
     }
 
     // --- screen capture ---

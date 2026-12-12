@@ -1,5 +1,11 @@
 # Startup blockers
 
+After `ldconsole` reports the emulator process running, Initialize waits up to
+three minutes for a soft ADB shell probe (`echo adb_ok`) before `pm list
+packages` / game launch. That wait does not open the ADB circuit or
+quit/launch the VM — probing `installed` on a half-booted instance was opening
+the breaker and stacking InvalidMachine / stuck-at-30% boots.
+
 Initialization distinguishes startup blockers before attempting recovery:
 
 - The resource-pack dialog has separate orange `Enter Game` and blue
