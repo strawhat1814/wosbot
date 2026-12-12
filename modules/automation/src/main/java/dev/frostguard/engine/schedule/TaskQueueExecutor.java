@@ -77,6 +77,12 @@ final class TaskQueueExecutor {
         return snapshot != null && snapshot.isAlive();
     }
 
+    /** True when the caller is the queue's worker thread. */
+    boolean isWorkerThread() {
+        Thread snapshot = worker;
+        return snapshot != null && snapshot == Thread.currentThread();
+    }
+
     private void clearTerminated(Thread expected) {
         if (worker == expected && (expected == null || !expected.isAlive())) {
             worker = null;

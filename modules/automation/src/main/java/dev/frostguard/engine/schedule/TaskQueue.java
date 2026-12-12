@@ -463,10 +463,20 @@ public class TaskQueue {
         // preempt the same task kind. Shared-login peer kicks call runNow(INITIALIZE)
         // while the peer is already handshaking; same-kind preemption thrash-loops
         // both sides on "Waiting for peer".
+        //
+        // Also never preempt when the running task itself called runNow (in-task
+        // handoff). Alliance Tech queues Alliance Shop that way; equal-priority
+        // ForceRun used to abort Tech after it set its offset and wipe the schedule
+        // back to now, looping Tech↔Shop forever.
         ExecutionContext ctx = runningContext;
         if (ctx != null) {
             if (ctx.getTask().getTpTask() == kind) {
                 emitInfo("Forced " + kind.getName() + " already running; left in place");
+                return;
+            }
+            if (executor.isWorkerThread()) {
+                emitInfo("Forced " + kind.getName() + " queued after current "
+                        + ctx.getTask().getTaskName());
                 return;
             }
             int runningRank = rankingStrategy.getPriority(ctx.getTask());
@@ -855,7 +865,17 @@ public class TaskQueue {
         } catch (dev.frostguard.engine.error.TaskPreemptedException ex) {
             emitWarnTask(task, "PREEMPTED: " + ex.getReasoning());
             AnalyticsService.getInstance().trackTaskCompleted(task.getTaskName(), "preempted", (System.currentTimeMillis()-t0)/1000);
-            task.reschedule(LocalDateTime.now()); ok = false;
+            // Keep a future wake the task already chose (e.g. Alliance Tech offset).
+            // Only bump to now when the schedule was still the pre-run / due time.
+            LocalDateTime scheduledAfterPreempt = task.getScheduled();
+            if (scheduledAfterPreempt == null
+                    || !scheduledAfterPreempt.isAfter(LocalDateTime.now())) {
+                task.reschedule(LocalDateTime.now());
+            } else {
+                emitInfoTask(task, "Preserving schedule after preemption: "
+                        + scheduledAfterPreempt.format(TS_FMT));
+            }
+            ok = false;
         } catch (StopExecutionException ex) {
             if (bearForceYieldPending) {
                 emitInfoTask(task, "Stopped to yield slot for Bear: "
@@ -1392,6 +1412,41 @@ public class TaskQueue {
             return;
         }
         runningContext = new ExecutionContext(task);
+    }
+
+    /**
+     * Test hook: run {@code action} on this queue's worker thread so
+     * {@link #runNow} observes an in-task handoff.
+     */
+    void runOnWorkerThreadForTest(Runnable action) {
+        java.util.concurrent.CountDownLatch done = new java.util.concurrent.CountDownLatch(1);
+        java.util.concurrent.atomic.AtomicReference<RuntimeException> failure =
+                new java.util.concurrent.atomic.AtomicReference<>();
+        executor.start(() -> {
+            try {
+                action.run();
+            } catch (RuntimeException exception) {
+                failure.set(exception);
+            } catch (Exception exception) {
+                failure.set(new RuntimeException(exception));
+            } finally {
+                done.countDown();
+            }
+        }, "TaskQueue-" + profile.getName() + "-test");
+        try {
+            if (!done.await(5, java.util.concurrent.TimeUnit.SECONDS)) {
+                throw new IllegalStateException("worker test timed out");
+            }
+        } catch (InterruptedException exception) {
+            Thread.currentThread().interrupt();
+            throw new IllegalStateException("worker test interrupted", exception);
+        } finally {
+            executor.interrupt();
+            executor.awaitTermination(Duration.ofSeconds(2));
+        }
+        if (failure.get() != null) {
+            throw failure.get();
+        }
     }
 
     private void requestPeerSharedLoginHandshake(SharedLoginPair pair, String reason) {

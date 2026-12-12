@@ -89,9 +89,10 @@ public AllianceTechRoutine(AccountDescriptor profile, TpDailyTaskEnum tpDailyTas
 		performDonationsFlow();
 		donationsSuccessful = true;
 
-		inspectAndTriggerAllianceShop();
-
+		// Set the offset wake before any Alliance Shop handoff so a follow-up
+		// enqueue cannot leave Tech without a future schedule.
 		queueNextRun();
+		inspectAndTriggerAllianceShop();
 	}
 
 @Override

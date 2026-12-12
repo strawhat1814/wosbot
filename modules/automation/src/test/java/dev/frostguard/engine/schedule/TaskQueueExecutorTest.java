@@ -15,6 +15,27 @@ import org.junit.jupiter.api.Test;
 class TaskQueueExecutorTest {
 
     @Test
+    void isWorkerThreadOnlyTrueOnActiveWorker() throws Exception {
+        TaskQueueExecutor executor = new TaskQueueExecutor();
+        CountDownLatch started = new CountDownLatch(1);
+        AtomicBoolean onWorker = new AtomicBoolean();
+
+        executor.start(() -> {
+            onWorker.set(executor.isWorkerThread());
+            started.countDown();
+            try {
+                Thread.sleep(Duration.ofMillis(50));
+            } catch (InterruptedException exception) {
+                Thread.currentThread().interrupt();
+            }
+        }, "worker-probe");
+        assertTrue(started.await(1, TimeUnit.SECONDS));
+        assertTrue(onWorker.get());
+        assertFalse(executor.isWorkerThread());
+        assertTrue(executor.awaitTermination(Duration.ofSeconds(1)).terminated());
+    }
+
+    @Test
     void interruptibleWorkerTerminatesBeforeStopCompletes() throws Exception {
         TaskQueueExecutor executor = new TaskQueueExecutor();
         CountDownLatch started = new CountDownLatch(1);

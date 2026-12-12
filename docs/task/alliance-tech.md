@@ -17,3 +17,8 @@ researchable arrows must not match the thumbs-up template, while the Battle
 frame with the recommended Lancer Lethality node must match at the runtime
 threshold. Live navigation and donation confirmation remain required before
 merge readiness.
+
+After donations the routine sets its offset wake before optionally queueing
+Alliance Shop. That handoff must not preempt Tech: equal-priority ForceRun used
+to wipe the offset back to now and loop Tech↔Shop when min-coins-to-activate is
+0.
