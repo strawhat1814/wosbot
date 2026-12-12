@@ -26,6 +26,7 @@ import dev.frostguard.api.configs.TpMessageSeverityEnum;
 import dev.frostguard.api.domain.AccountDescriptor;
 import dev.frostguard.api.domain.RawImageData;
 import dev.frostguard.engine.emulator.EmulatorController;
+import dev.frostguard.engine.emulator.LdPlayerHostProcessKiller;
 import dev.frostguard.engine.emulator.LdPlayerVmMemoryGuard;
 import dev.frostguard.engine.schedule.inject.InjectionRule;
 import dev.frostguard.engine.schedule.preempt.PreemptionListener;
@@ -199,7 +200,28 @@ public class GlobalMonitorService {
         }
         try {
             controller.closeEmulator(index);
+            // Soft quit often leaves Ld9BoxHeadless zombies that ProcessHandle cannot
+            // see; kill the sampled pid explicitly before launch.
+            LdPlayerHostProcessKiller.forceKillPid(sample.pid(), index);
+            LdPlayerHostProcessKiller.forceKillIndex(index);
             Thread.sleep(5_000L);
+            if (ProcessHandle.of(sample.pid()).map(ProcessHandle::isAlive).orElse(false)
+                    || LdPlayerHostProcessKiller.anyAliveForIndex(index)) {
+                log.error("OUTAGE marker=LDPLAYER_VM_RESTART_ABORTED index={} {} — host process still alive; "
+                        + "skipping launch to avoid InvalidMachine / stuck-boot stack",
+                        index, detail);
+                vmMemoryGuard.markRestarted(index, System.currentTimeMillis());
+                try {
+                    operatorAlert.accept("⚠️ *LDPlayer VM restart aborted*\n"
+                            + label + " (emu `" + index + "`)\n"
+                            + detail + "\n"
+                            + "_Quit left a living headless process. Click LDPlayer Fix or reboot; "
+                            + "did not launch on top of the zombie._");
+                } catch (Exception alertEx) {
+                    log.warn("LDPlayer VM abort alert failed: {}", alertEx.getMessage());
+                }
+                return;
+            }
             controller.launchEmulator(index);
             vmMemoryGuard.markRestarted(index, System.currentTimeMillis());
             log.info("OUTAGE marker=LDPLAYER_VM_RESTARTED index={} {}", index, detail);
