@@ -325,6 +325,10 @@ public enum ConfigurationKeyEnum {
     STOP_BEHAVIOR_TELEGRAM_STRING       ("DO_NOTHING",  String.class,   ConfigCategory.SYSTEM),
     LDPLAYER_PATH_STRING                ("",            String.class,   ConfigCategory.SYSTEM),
     MAX_IDLE_TIME_INT                   ("15",          Integer.class,  ConfigCategory.SYSTEM),
+    /** When true, soft-only due work may wait for a hard wake (capped by soft hold). */
+    IDLE_SOFT_WAKE_BATCH_BOOL           ("true",        Boolean.class,  ConfigCategory.SYSTEM),
+    /** Max hours soft-only work may postpone login after it becomes due. */
+    IDLE_SOFT_WAKE_HOLD_HOURS_INT       ("3",           Integer.class,  ConfigCategory.SYSTEM),
     MAX_RUNNING_EMULATORS_INT           ("1",           Integer.class,  ConfigCategory.SYSTEM),
     // Added by Shederator | Why: serialize concurrent emulator boots to avoid host freezes when
     // launching 3+ instances at once. Delay (ms) enforced between consecutive emulator launches.

@@ -260,10 +260,29 @@ public class TaskQueue {
 
     public boolean hasRunnableTasksWithin(int maxIdleMin) {
         if (taskBacklog.isEmpty()) return false;
-        long capSec = TimeUnit.MINUTES.toSeconds(maxIdleMin);
-        return taskBacklog.stream()
-                .filter(t -> t.getTpTask() != TpDailyTaskEnum.INITIALIZE)
-                .anyMatch(t -> t.getDelay(TimeUnit.SECONDS) < capSec);
+        if (!IdleWakePolicy.isEnabled()) {
+            long capSec = TimeUnit.MINUTES.toSeconds(maxIdleMin);
+            return taskBacklog.stream()
+                    .filter(t -> t.getTpTask() != TpDailyTaskEnum.INITIALIZE)
+                    .anyMatch(t -> t.getDelay(TimeUnit.SECONDS) < capSec);
+        }
+        LocalDateTime now = LocalDateTime.now();
+        return resolveEffectiveIdleWake(now)
+                .map(wake -> !wake.isAfter(now.plusMinutes(Math.max(0, maxIdleMin))))
+                .orElse(false);
+    }
+
+    private Optional<LocalDateTime> resolveEffectiveIdleWake(LocalDateTime now) {
+        if (!IdleWakePolicy.isEnabled()) {
+            return Optional.ofNullable(taskBacklog.peek())
+                    .filter(task -> task.getTpTask() != TpDailyTaskEnum.INITIALIZE)
+                    .map(DelayedTask::getScheduled);
+        }
+        List<IdleWakePolicy.ScheduledWake> wakes = taskBacklog.stream()
+                .map(IdleWakePolicy.ScheduledWake::of)
+                .filter(Objects::nonNull)
+                .toList();
+        return IdleWakePolicy.resolveWakeAt(wakes, now);
     }
 
     // ---- stamina re-evaluation ---------------------------------------------
@@ -594,11 +613,14 @@ public class TaskQueue {
             return true;
         }
 
-        LocalDateTime nextRun = Optional.ofNullable(taskBacklog.peek())
-                .map(DelayedTask::getScheduled)
+        LocalDateTime now = LocalDateTime.now();
+        LocalDateTime nextRun = resolveEffectiveIdleWake(now)
                 .orElse(statusModel.getDelayUntil());
+        if (nextRun != null) {
+            statusModel.setDelayUntil(nextRun);
+        }
         boolean taskApproaching = nextRun != null
-                && !LocalDateTime.now().plusMinutes(1).isBefore(nextRun);
+                && !now.plusMinutes(1).isBefore(nextRun);
         if (!taskApproaching) {
             return !requiresSlotAcquisition(sessionOrigin);
         }
@@ -733,7 +755,36 @@ public class TaskQueue {
     private synchronized DelayedTask selectNextTask() {
         DelayedTask head = taskBacklog.peek();
         if (head == null) { statusModel.setDelayUntil(LocalDateTime.now().plusSeconds(1)); return null; }
-        if (head.getDelay(TimeUnit.MILLISECONDS) > 0) { statusModel.setDelayUntil(head.getScheduled()); return null; }
+
+        LocalDateTime now = LocalDateTime.now();
+        Optional<LocalDateTime> effectiveWake = resolveEffectiveIdleWake(now);
+        if (statusModel.isIdleTimeExceeded() && IdleWakePolicy.isEnabled()) {
+            LocalDateTime wakeAt = effectiveWake.orElse(head.getScheduled());
+            if (wakeAt != null && now.isBefore(wakeAt)) {
+                statusModel.setDelayUntil(wakeAt);
+                return null;
+            }
+        }
+
+        if (head.getDelay(TimeUnit.MILLISECONDS) > 0) {
+            LocalDateTime nextReal = head.getScheduled();
+            LocalDateTime delayUntil = nextReal;
+            if (IdleWakePolicy.isEnabled() && nextReal != null) {
+                int idleCap = resolvePositiveIdleLimit();
+                if (now.plusMinutes(idleCap).isBefore(nextReal)) {
+                    LocalDateTime wakeAt = effectiveWake.orElse(nextReal);
+                    if (wakeAt != null && !wakeAt.equals(nextReal)) {
+                        emitInfo("Idle soft-wake batch: next real task at "
+                                + nextReal.format(TS_FMT)
+                                + "; postponing login until "
+                                + wakeAt.format(TS_FMT));
+                    }
+                    delayUntil = wakeAt;
+                }
+            }
+            statusModel.setDelayUntil(delayUntil);
+            return null;
+        }
 
         List<DelayedTask> batch = new ArrayList<>();
         batch.add(taskBacklog.poll());
@@ -760,6 +811,27 @@ public class TaskQueue {
             }
             emitInfo("Shared login gate: only Initialize may run until both characters are correct");
             return initialize;
+        }
+
+        if (statusModel.isIdleTimeExceeded() && IdleWakePolicy.isEnabled()) {
+            LocalDateTime wakeAt = effectiveWake.orElse(null);
+            List<DelayedTask> deferredSoft = new ArrayList<>();
+            List<DelayedTask> runnable = new ArrayList<>();
+            for (DelayedTask task : batch) {
+                if (IdleWakePolicy.shouldDeferSoftUntilWake(task.getTpTask(), wakeAt, now)) {
+                    deferredSoft.add(task);
+                } else {
+                    runnable.add(task);
+                }
+            }
+            deferredSoft.forEach(taskBacklog::offer);
+            if (runnable.isEmpty()) {
+                if (wakeAt != null) {
+                    statusModel.setDelayUntil(wakeAt);
+                }
+                return null;
+            }
+            batch = runnable;
         }
 
         DelayedTask winner = batch.stream()
