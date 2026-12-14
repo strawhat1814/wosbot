@@ -37,6 +37,7 @@ import dev.frostguard.vision.match.OpenCvPatternLocator;
 import dev.frostguard.vision.ocr.OcrException;
 
 import java.io.IOException;
+import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDateTime;
 import java.util.function.BooleanSupplier;
@@ -128,6 +129,7 @@ public class InitializeRoutine extends DelayedTask {
 	private int anrWaitDismissals = 0;
 	private int quitGameDismissals = 0;
 	private Instant nextSharedLoginCharacterReadAt = Instant.EPOCH;
+	private Instant nextSharedLoginInconclusiveEscalateAt = Instant.EPOCH;
 	private String lastVerifiedStartupState = "initialization started";
 	private RawImageData lastStartupFrame;
 	private final DiagnosticSnapshotStore startupSnapshots = DiagnosticSnapshotStore.forCurrentWorkspace();
@@ -222,9 +224,13 @@ public class InitializeRoutine extends DelayedTask {
 			SharedLoginPairGate.markPending(sharedPair);
 			if (!runSharedLoginHandshake(sharedPair)) {
 				// Stay gated; keep Initialize retrying — no farming on the wrong character.
+				// Use a multi-minute backoff so a stuck inconclusive screen cannot burn
+				// another full SESSION_TIMEOUT * MAX_OUTER_ATTEMPTS cycle every few seconds.
 				setRecurring(true);
-				reschedule(LocalDateTime.now().plusSeconds(5));
-				logWarning("Shared login not ready; Initialize will retry. Farming stays blocked.");
+				Duration failDelay = SharedLoginHandshakeRetryPolicy.FAILED_RETRY_DELAY;
+				reschedule(LocalDateTime.now().plus(failDelay));
+				logWarning("Shared login not ready; Initialize will retry in "
+						+ failDelay.toMinutes() + "m. Farming stays blocked.");
 				return;
 			}
 			SharedLoginPairGate.markReady(sharedPair);
@@ -1161,7 +1167,7 @@ public class InitializeRoutine extends DelayedTask {
 		requestSharedLoginPeerJoin(pair, "initialize handshake");
 
 		int attempt = 0;
-		while (true) {
+		while (SharedLoginHandshakeRetryPolicy.mayRetryAfterAttempt(attempt)) {
 			checkPreemption();
 			attempt++;
 			// Fresh dismiss budgets each attempt — login ads can reappear after Connect.
@@ -1169,8 +1175,10 @@ public class InitializeRoutine extends DelayedTask {
 			welcomeBackDismissals = 0;
 			trekExitHintDismissals = 0;
 			quitGameDismissals = 0;
+			nextSharedLoginInconclusiveEscalateAt = Instant.EPOCH;
 			SharedLoginHandshakeSession session = coordinator.join(pair);
-			logInfo("Shared login handshake attempt " + attempt);
+			logInfo("Shared login handshake attempt " + attempt
+					+ "/" + SharedLoginHandshakeRetryPolicy.MAX_OUTER_ATTEMPTS);
 			boolean ok = runSharedLoginHandshakeAttempt(session);
 			if (ok) {
 				coordinator.finish(session);
@@ -1180,12 +1188,22 @@ public class InitializeRoutine extends DelayedTask {
 					? "handshake attempt failed"
 					: session.failureReason();
 			coordinator.finish(session);
+			if (!SharedLoginHandshakeRetryPolicy.mayRetryAfterAttempt(attempt)) {
+				StartupBlockerSnapshots.Retention snapshot = retainTerminalSnapshot(
+						StartupBlockerSnapshots.TYPE_SHARED_LOGIN_TIMEOUT);
+				logError("Shared login handshake gave up after " + attempt
+						+ " attempts (" + reason + "); snapshot=" + snapshot.logToken()
+						+ "; snapshotBasis=" + snapshot.basis()
+						+ ". Farming stays blocked until a later Initialize succeeds.");
+				return false;
+			}
 			logWarning("Shared login handshake attempt " + attempt + " failed (" + reason
 					+ "); retrying — farming stays blocked.");
 			requestSharedLoginPeerJoin(pair, "handshake retry " + (attempt + 1));
 			long backoffMs = Math.min(15_000L, 2_000L + (attempt * 1_000L));
 			sleepTask(backoffMs);
 		}
+		return false;
 	}
 
 	private boolean runSharedLoginHandshakeAttempt(SharedLoginHandshakeSession session) {
@@ -1226,6 +1244,9 @@ public class InitializeRoutine extends DelayedTask {
 						break;
 					}
 					sleepTask(CharacterSwitchHelper.CHARACTER_SWITCH_RELOAD_DELAY_MS);
+					// Cold Tips→loading after bootstrap often needs longer than a normal
+					// character-switch reload before home/Reconnect chrome is readable.
+					sleepTask(SharedLoginHandshakeRetryPolicy.POST_BOOTSTRAP_SETTLE.toMillis());
 					session.markPrepReconnectDone(profile.getId());
 				}
 				case PREPARE_SWITCH_AND_COMMIT -> {
@@ -1363,6 +1384,7 @@ public class InitializeRoutine extends DelayedTask {
 	 * When observe cannot find Home/Reconnect and overlays did not clear, leave mid-task
 	 * UI with a few Backs (Quit Game Cancel after each). Avoids handshake timeouts while
 	 * one emulator sits on War/Intel/formation with the peer already home.
+	 * Rate-limited so a stuck loading/login screen cannot Back-spam every poll.
 	 */
 	private void escalateSharedLoginInconclusiveScreen() {
 		if (isReconnectVisible() || searchForHomeScreen() || searchForSharedLoginGameplayChrome()) {
@@ -1372,6 +1394,13 @@ public class InitializeRoutine extends DelayedTask {
 			logInfo("Shared login: cleared blocker during inconclusive escalate");
 			return;
 		}
+		Instant now = Instant.now();
+		if (!SharedLoginHandshakeRetryPolicy.mayEscalateInconclusiveBack(
+				now, nextSharedLoginInconclusiveEscalateAt)) {
+			return;
+		}
+		nextSharedLoginInconclusiveEscalateAt =
+				SharedLoginHandshakeRetryPolicy.nextInconclusiveBackAt(now);
 		logInfo("Shared login: inconclusive screen; bounded Back to recover home/Reconnect");
 		for (int i = 0; i < 2; i++) {
 			pressBack();

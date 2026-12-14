@@ -51,6 +51,15 @@ Abandoned coordinator sessions are dropped on a complete queue stop and are
 also replaced on the next join if a WAITING_PEER clock already expired, so a
 stop/start gap cannot fail peer-wait immediately on a stale session.
 
+Outer handshake attempts are capped (three per Initialize). Session timeouts
+and aborts must return from Initialize and reschedule on a multi-minute
+backoff — never `while (true)` retry for hours. Inconclusive Home/Reconnect
+Back escalation is rate-limited (~30s) so a stuck loading/login screen cannot
+Back-spam every poll until ADB dies. Giving up retains an
+`initialize/shared-login-timeout` diagnostic frame when snapshots are enabled.
+Bootstrap Reconnect (both kicked) waits an extra settle after the tap before
+re-observing.
+
 Once the pair gate is ready, later Initialize runs (before other tasks) only
 verify the owned character and skip the handshake. Peer kicks are ignored while
 ready so the pair cannot thrash-reset; reconnect recovery markPending()s first,

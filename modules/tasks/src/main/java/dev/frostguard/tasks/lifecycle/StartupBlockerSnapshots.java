@@ -19,6 +19,7 @@ final class StartupBlockerSnapshots {
     static final String TYPE_PLAY_STORE_REDIRECT = "play-store-redirect";
     static final String TYPE_RESOURCE_DOWNLOAD_TIMEOUT = "resource-download-timeout";
     static final String TYPE_UPDATE_FOLLOW_UP = "update-follow-up";
+    static final String TYPE_SHARED_LOGIN_TIMEOUT = "shared-login-timeout";
 
     private StartupBlockerSnapshots() {
     }
