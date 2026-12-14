@@ -172,6 +172,21 @@ public class TelegramBotService implements BotStateListener {
         sendMessage(allowedChatId, text);
     }
 
+    /**
+     * Plain-text push for shared-login NOW sync. No Markdown (parse failures were
+     * silent). Returns true only when Telegram responds ok=true.
+     */
+    public boolean notifyAllowedChatPlainVerified(String text) {
+        if (text == null || text.isBlank()) {
+            return false;
+        }
+        if (!isRunning() || token == null || token.isBlank() || allowedChatId == 0L) {
+            logger.warn("notifyAllowedChatPlainVerified skipped; telegram not ready");
+            return false;
+        }
+        return sendPlainMessageVerified(allowedChatId, text);
+    }
+
     /** Read localPort from the shared watcher properties file (default 8765). */
     private static int readLocalPort() {
         try {
@@ -755,9 +770,53 @@ public class TelegramBotService implements BotStateListener {
                     .POST(HttpRequest.BodyPublishers.ofString(body.toString()))
                     .build();
 
-            httpClient.send(request, HttpResponse.BodyHandlers.ofString());
+            HttpResponse<String> response = httpClient.send(request, HttpResponse.BodyHandlers.ofString());
+            if (response.statusCode() != 200) {
+                logger.warn("TelegramBotService: sendMessage HTTP {}: {}",
+                        response.statusCode(), response.body());
+                return;
+            }
+            JsonNode root = objectMapper.readTree(response.body());
+            if (!root.path("ok").asBoolean(false)) {
+                logger.warn("TelegramBotService: sendMessage ok=false: {}", response.body());
+            }
         } catch (Exception e) {
             logger.error("TelegramBotService: failed to send message: {}", e.getMessage());
+        }
+    }
+
+    /**
+     * Plain-text sendMessage with delivery verification (no parse_mode).
+     */
+    private boolean sendPlainMessageVerified(long chatId, String text) {
+        try {
+            ObjectNode body = objectMapper.createObjectNode();
+            body.put("chat_id", chatId);
+            body.put("text", text);
+            body.put("disable_web_page_preview", true);
+            HttpRequest request = HttpRequest.newBuilder()
+                    .uri(URI.create(API_BASE + token + "/sendMessage"))
+                    .timeout(Duration.ofSeconds(10))
+                    .header("Content-Type", "application/json")
+                    .POST(HttpRequest.BodyPublishers.ofString(body.toString()))
+                    .build();
+            HttpResponse<String> response = httpClient.send(request, HttpResponse.BodyHandlers.ofString());
+            if (response.statusCode() != 200) {
+                logger.warn("Telegram plain notify HTTP {}: {}",
+                        response.statusCode(), response.body());
+                return false;
+            }
+            JsonNode root = objectMapper.readTree(response.body());
+            if (!root.path("ok").asBoolean(false)) {
+                logger.warn("Telegram plain notify ok=false: {}", response.body());
+                return false;
+            }
+            logger.info("Telegram plain notify delivered message_id={}",
+                    root.path("result").path("message_id").asText("?"));
+            return true;
+        } catch (Exception e) {
+            logger.error("Telegram plain notify failed: {}", e.getMessage());
+            return false;
         }
     }
 

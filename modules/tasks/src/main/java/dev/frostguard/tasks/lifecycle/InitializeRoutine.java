@@ -1408,9 +1408,21 @@ public class InitializeRoutine extends DelayedTask {
 				SharedLoginAssistedBarrier.POST_NOW_HUMAN_BEAT.toSeconds());
 		String nowCue = SharedLoginAssistedCues.humanSwitcherNow(humanChar, reconnectInSeconds);
 		assisted.setCue(nowCue);
-		// Send NOW first and only then wait — never tap Reconnect before this message is sent.
-		notifySharedLoginAssistedCue(nowCue);
-		logInfo("Shared login assisted: NOW sent — waiting "
+		// Plain-text NOW with Telegram ok=true — never Reconnect if delivery failed.
+		boolean nowDelivered = false;
+		try {
+			nowDelivered = TelegramBotService.getInstance()
+					.notifyAllowedChatPlainVerified(nowCue);
+		} catch (RuntimeException notifyFailure) {
+			logWarning("Shared login assisted: NOW telegram send threw: "
+					+ notifyFailure.getMessage());
+		}
+		if (!nowDelivered) {
+			assisted.fail("NOW telegram delivery failed");
+			logError("Shared login assisted: NOW was NOT delivered to Telegram — aborting before Reconnect");
+			return false;
+		}
+		logInfo("Shared login assisted: NOW delivered — waiting "
 				+ SharedLoginAssistedBarrier.POST_NOW_HUMAN_BEAT.toMillis()
 				+ "ms for phone Connect, then bot Reconnect");
 		sleepTask(SharedLoginAssistedBarrier.POST_NOW_HUMAN_BEAT.toMillis());
@@ -1478,7 +1490,11 @@ public class InitializeRoutine extends DelayedTask {
 
 	private void notifySharedLoginAssistedCue(String cue) {
 		try {
-			TelegramBotService.getInstance().notifyAllowedChat("👉 " + cue);
+			boolean ok = TelegramBotService.getInstance()
+					.notifyAllowedChatPlainVerified(cue);
+			if (!ok) {
+				logWarning("Shared login assisted cue not delivered to Telegram");
+			}
 		} catch (RuntimeException notifyFailure) {
 			logWarning("Shared login assisted cue notify failed: " + notifyFailure.getMessage());
 		}

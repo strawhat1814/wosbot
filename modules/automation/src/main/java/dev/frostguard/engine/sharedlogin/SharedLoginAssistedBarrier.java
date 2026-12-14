@@ -28,7 +28,7 @@ public final class SharedLoginAssistedBarrier {
      * phone can receive NOW and the human can tap Connect. 0.8s was too short —
      * emu Reconnected before NOW arrived and the human tapped Reconnect instead.
      */
-    public static final Duration POST_NOW_HUMAN_BEAT = Duration.ofMillis(2_500);
+    public static final Duration POST_NOW_HUMAN_BEAT = Duration.ofMillis(3_000);
     /** Post-tap settle window while loading / ads clear before character verify. */
     public static final Duration POST_RECONNECT_SETTLE = Duration.ofSeconds(45);
 
