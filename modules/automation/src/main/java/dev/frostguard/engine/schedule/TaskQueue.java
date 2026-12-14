@@ -9,6 +9,7 @@ import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
@@ -49,6 +50,8 @@ import dev.frostguard.engine.service.ActionRequiredIncidentService;
 import dev.frostguard.engine.service.TaskFailureIncidentService;
 import dev.frostguard.engine.service.ConfigService;
 import dev.frostguard.engine.service.LoggingService;
+import dev.frostguard.engine.sharedlogin.SharedLoginAssistedBarrier;
+import dev.frostguard.engine.sharedlogin.SharedLoginHandshakeCoordinator;
 import dev.frostguard.engine.sharedlogin.SharedLoginPair;
 import dev.frostguard.engine.sharedlogin.SharedLoginPairGate;
 import dev.frostguard.engine.sharedlogin.SharedLoginPresence;
@@ -1461,6 +1464,8 @@ public class TaskQueue {
     /**
      * Peer side of shared-login recovery: cancel a non-initialize task if needed,
      * queue Initialize immediately, and clear pause so the handshake can run.
+     * Telegram SOLO/DUAL must force-restart even mid-Initialize — otherwise assisted
+     * NOW never runs because a dual handshake was already in flight.
      */
     public void joinSharedLoginHandshake(String reason) {
         Optional<SharedLoginPair> pair = SharedLoginRecovery.resolvePair(profile);
@@ -1468,14 +1473,34 @@ public class TaskQueue {
             emitWarn("Shared login handshake join ignored; profile is not in a valid pair");
             return;
         }
+        boolean forcePresenceRestart = isTelegramSharedLoginPresenceReason(reason);
         // Reconnect recovery markPending()s before kicking. A ready pair must ignore
         // startup peer kicks so Initialize-before-tasks cannot re-open the handshake.
-        if (SharedLoginPairGate.isReady(pair.get())) {
+        // Telegram SOLO/DUAL markPending first and must still force a new Initialize.
+        if (SharedLoginPairGate.isReady(pair.get()) && !forcePresenceRestart) {
             emitInfo("Ignoring shared login join (" + reason + "); pair already ready");
             return;
         }
         SharedLoginPairGate.markPending(pair.get());
         SharedLoginRecovery.begin(pair.get());
+
+        if (forcePresenceRestart) {
+            abortDualHandshakeSession(pair.get(), reason);
+            SharedLoginAssistedBarrier.drop(pair.get());
+            emitInfo("Force-restarting shared login for " + reason
+                    + " (cancel in-flight task; assisted/dual follows presence)");
+            forceInitialInitialize = true;
+            runNow(TpDailyTaskEnum.INITIALIZE, false);
+            ExecutionContext context = runningContext;
+            if (context != null) {
+                emitInfo("Cancelling " + context.getTask().getTaskName()
+                        + " for telegram shared-login presence change");
+                context.cancel();
+            }
+            resume();
+            return;
+        }
+
         // Peer kicks must not restart an in-flight Initialize handshake. Both sides
         // re-request join every ~20s while waiting; preempting equal-priority
         // Initialize made A/B thrash and never store observations in one session.
@@ -1494,6 +1519,18 @@ public class TaskQueue {
             context.cancel();
         }
         resume();
+    }
+
+    private static boolean isTelegramSharedLoginPresenceReason(String reason) {
+        if (reason == null) {
+            return false;
+        }
+        String lower = reason.toLowerCase(Locale.ROOT);
+        return lower.startsWith("telegram solo") || lower.startsWith("telegram dual");
+    }
+
+    private void abortDualHandshakeSession(SharedLoginPair pair, String reason) {
+        SharedLoginHandshakeCoordinator.shared().abortAndDrop(pair, "presence change: " + reason);
     }
 
     /** Test hook: bind a running task so peer-join / runNow preemption can be asserted. */

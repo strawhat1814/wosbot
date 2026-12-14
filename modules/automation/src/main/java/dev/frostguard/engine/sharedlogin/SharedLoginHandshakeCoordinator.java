@@ -65,4 +65,21 @@ public final class SharedLoginHandshakeCoordinator {
         pairKeyByProfile.remove(session.pair().first().getId(), key);
         pairKeyByProfile.remove(session.pair().second().getId(), key);
     }
+
+    /**
+     * Aborts and drops any in-flight dual handshake for the pair (Telegram SOLO/DUAL
+     * presence changes must not leave both sides stuck in WAIT).
+     */
+    public void abortAndDrop(SharedLoginPair pair, String reason) {
+        if (pair == null) {
+            return;
+        }
+        String key = pair.sessionKey();
+        SharedLoginHandshakeSession session = sessionsByPair.remove(key);
+        if (session != null && !session.isTerminal()) {
+            session.abort(reason == null ? "handshake dropped" : reason);
+        }
+        pairKeyByProfile.remove(pair.first().getId(), key);
+        pairKeyByProfile.remove(pair.second().getId(), key);
+    }
 }

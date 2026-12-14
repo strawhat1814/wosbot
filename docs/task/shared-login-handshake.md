@@ -17,7 +17,9 @@ pair gate is ready. Only the bot side farms.
 
 ### Telegram assisted handshake (human + bot)
 
-1. Operator taps **SOLO** and picks the character they will play.
+1. Operator taps **SOLO** and picks the character they will play. Telegram SOLO/DUAL
+   **force-cancels** any in-flight dual Initialize (peer kicks alone must not interrupt;
+   SOLO must, or assisted *NOW* never runs).
 2. Bot Initialize sends a Telegram prompt with:
    - **NOW (I am on my char)** — bot is switcher (Connect to bot character, then human Reconnects when kicked).
    - **I will switch to my char** — human is switcher; after the cue, human Connects in-game; bot taps Reconnect.

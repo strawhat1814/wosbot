@@ -1559,9 +1559,13 @@ public class TelegramBotService implements BotStateListener {
                     + "* (`" + human.getName() + "`)\n"
                     + "🤖 Bot farms *" + closeEmusOwnerLabel(bot)
                     + "* (`" + bot.getName() + "`)\n\n"
-                    + "Human-held profile is paused. Bot will run assisted handshake "
-                    + "(Telegram *NOW* when prompted).\n"
+                    + "Cancelling any dual handshake in progress.\n"
+                    + "Get on *Connect* confirm on your *phone*, then wait — bot will send "
+                    + "*NOW* (Connect + Reconnect in the same 1–2s).\n"
                     + "Use *🤝 DUAL* when both sides should be Frostguard again.");
+            // Force-restart both queues: human Init becomes no-op; bot runs assisted NOW.
+            kickSharedLoginBotInitialize(human.getId(), "telegram SOLO human holds "
+                    + human.getName());
             kickSharedLoginBotInitialize(bot.getId(), "telegram SOLO human holds "
                     + human.getName());
         } catch (Exception e) {
