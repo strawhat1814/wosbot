@@ -2,7 +2,7 @@ package dev.frostguard.engine.sharedlogin;
 
 /**
  * Human-facing Telegram cue text for assisted shared-login handshakes.
- * NOW is always tapped first; these cues tell the operator what to do in-game next.
+ * Prep may be long; the Connect/Reconnect race stays short after the in-game NOW.
  */
 public final class SharedLoginAssistedCues {
 
@@ -16,10 +16,18 @@ public final class SharedLoginAssistedCues {
                 + safe(humanCharacter) + "*.";
     }
 
-    public static String botIsWaiter(String humanCharacter) {
-        return "On *your* device now: Switch Character → Connect to *"
-                + safe(humanCharacter) + "*.\n"
-                + "Do it in the game (Telegram is done). Bot will tap Reconnect on its side.";
+    /** Sent right after "I will switch" — human holds Connect confirm, waits for NOW. */
+    public static String humanSwitcherArm(String humanCharacter, long armSeconds) {
+        return "Stay on Switch → *Connect* to *" + safe(humanCharacter)
+                + "* (do not press yet).\n"
+                + "Bot arms for " + armSeconds + "s, then sends *NOW*.";
+    }
+
+    /** In-game sync gun: human Connects; bot Reconnects on the disconnected emu. */
+    public static String humanSwitcherNow(String humanCharacter) {
+        return "NOW — tap *Connect* to *" + safe(humanCharacter)
+                + "*!\n"
+                + "Bot taps *Reconnect* on the disconnected emulator.";
     }
 
     public static String alreadyReady(String botCharacter) {
@@ -32,8 +40,8 @@ public final class SharedLoginAssistedCues {
                 + "Get ready in-game, then pick one:\n"
                 + "• *NOW (I am on " + safe(humanCharacter) + ")* — bot will Connect to "
                 + safe(botCharacter) + " and kick you; then tap Reconnect.\n"
-                + "• *I will switch to " + safe(humanCharacter) + "* — open Switch on your device, "
-                + "finger on Connect; after the next cue, Connect; bot taps Reconnect.\n\n"
+                + "• *I will switch to " + safe(humanCharacter) + "* — open Switch, stop on "
+                + "*Connect* confirm; bot counts ~5s then says NOW; you Connect; bot Reconnects.\n\n"
                 + "Do not hunt Telegram mid-Connect.";
     }
 

@@ -1326,44 +1326,13 @@ public class InitializeRoutine extends DelayedTask {
 			}
 			sleepTask(CharacterSwitchHelper.CHARACTER_SWITCH_RELOAD_DELAY_MS);
 		} else {
-			String cue = SharedLoginAssistedCues.botIsWaiter(humanChar);
-			assisted.setCue(cue);
-			notifySharedLoginAssistedCue(cue);
-			logInfo("Shared login assisted: human is switcher — bot waits then Reconnects");
-			// If Reconnect is already up, give the human a short window to Connect
-			// after the cue before we tap — do not require a second Telegram trip.
-			if (isReconnectVisible()) {
-				sleepTask(2_500);
-			}
-			Instant syncDeadline = Instant.now().plus(SharedLoginAssistedBarrier.ARMED_SYNC_BUDGET);
-			while (Instant.now().isBefore(syncDeadline)) {
-				checkPreemption();
-				if (isReconnectVisible()) {
-					break;
-				}
-				sleepTask(500);
-			}
-			if (!isReconnectVisible()) {
-				if (characterSwitchHelper.verifyCurrentCharacter(profile)) {
-					SharedLoginAssistedBarrier.drop(pair);
-					return true;
-				}
-				assisted.fail("expected Reconnect after human Connect");
+			if (!runAssistedHumanSwitcherWaiter(assisted, humanChar)) {
 				SharedLoginAssistedBarrier.drop(pair);
 				return false;
 			}
-			if (!tapReconnectButton()) {
-				assisted.fail("bot Reconnect tap failed");
-				SharedLoginAssistedBarrier.drop(pair);
-				return false;
-			}
-			sleepTask(CharacterSwitchHelper.CHARACTER_SWITCH_RELOAD_DELAY_MS);
 		}
 
-		CharacterSwitchHelper.CharacterVerifyResult after = classifySharedLoginReadyCharacter();
-		if (after != CharacterSwitchHelper.CharacterVerifyResult.MATCH) {
-			assisted.fail("bot character verify after assisted sync was " + after);
-			logWarning("Shared login assisted: verify failed (" + after + ")");
+		if (!settleAndVerifyAssistedBot(assisted, botChar)) {
 			SharedLoginAssistedBarrier.drop(pair);
 			return false;
 		}
@@ -1377,6 +1346,121 @@ public class InitializeRoutine extends DelayedTask {
 		}
 		SharedLoginAssistedBarrier.drop(pair);
 		return true;
+	}
+
+	/**
+	 * Human already on Connect confirm → "I will switch" → bot arms ~5s → NOW →
+	 * human taps Connect → bot taps Reconnect on the disconnected emu.
+	 */
+	private boolean runAssistedHumanSwitcherWaiter(
+			SharedLoginAssistedBarrier.Session assisted,
+			String humanChar) {
+		long armSeconds = SharedLoginAssistedBarrier.PRE_NOW_ARM.toSeconds();
+		String armCue = SharedLoginAssistedCues.humanSwitcherArm(humanChar, armSeconds);
+		assisted.setCue(armCue);
+		notifySharedLoginAssistedCue(armCue);
+		logInfo("Shared login assisted: human switcher — arm " + armSeconds
+				+ "s then NOW (you Connect, bot Reconnects)");
+
+		if (!isReconnectVisible()) {
+			logInfo("Shared login assisted: bot not on Reconnect yet; waiting before NOW");
+			Instant kickDeadline = Instant.now().plus(SharedLoginAssistedBarrier.ARMED_SYNC_BUDGET);
+			while (Instant.now().isBefore(kickDeadline)) {
+				checkPreemption();
+				if (isReconnectVisible()) {
+					break;
+				}
+				if (searchForHomeScreen() || searchForSharedLoginGameplayChrome()) {
+					if (characterSwitchHelper.verifyCurrentCharacter(profile)) {
+						logInfo("Shared login assisted: bot already on owned character; skip sync");
+						return true;
+					}
+				}
+				dismissSharedLoginBlockers();
+				sleepTask(500);
+			}
+		}
+		if (!isReconnectVisible()) {
+			if (characterSwitchHelper.verifyCurrentCharacter(profile)) {
+				return true;
+			}
+			assisted.fail("bot not on Reconnect before human-switcher NOW");
+			logWarning("Shared login assisted: cannot arm NOW — bot Reconnect missing");
+			return false;
+		}
+
+		Instant armUntil = Instant.now().plus(SharedLoginAssistedBarrier.PRE_NOW_ARM);
+		while (Instant.now().isBefore(armUntil)) {
+			checkPreemption();
+			dismissSharedLoginBlockers();
+			sleepTask(500);
+		}
+
+		String nowCue = SharedLoginAssistedCues.humanSwitcherNow(humanChar);
+		assisted.setCue(nowCue);
+		notifySharedLoginAssistedCue(nowCue);
+		logInfo("Shared login assisted: NOW — human Connects, bot taps Reconnect");
+		sleepTask(SharedLoginAssistedBarrier.POST_NOW_HUMAN_BEAT.toMillis());
+
+		if (!isReconnectVisible()) {
+			if (characterSwitchHelper.verifyCurrentCharacter(profile)) {
+				return true;
+			}
+			assisted.fail("Reconnect disappeared before bot tap");
+			logWarning("Shared login assisted: Reconnect gone at NOW tap time");
+			return false;
+		}
+		logInfo("Shared login assisted: tapping Reconnect now");
+		if (!tapReconnectButton()) {
+			assisted.fail("bot Reconnect tap failed");
+			logError("Shared login assisted: Reconnect template tap failed");
+			return false;
+		}
+		return true;
+	}
+
+	/**
+	 * After Connect/Reconnect, wait for home/chrome (retry Reconnect if stuck) before OCR.
+	 */
+	private boolean settleAndVerifyAssistedBot(
+			SharedLoginAssistedBarrier.Session assisted,
+			String botChar) {
+		Instant settleUntil = Instant.now().plus(SharedLoginAssistedBarrier.POST_RECONNECT_SETTLE);
+		int reconnectRetaps = 0;
+		while (Instant.now().isBefore(settleUntil)) {
+			checkPreemption();
+			dismissSharedLoginBlockers();
+			if (searchForHomeScreen() || searchForSharedLoginGameplayChrome()) {
+				CharacterSwitchHelper.CharacterVerifyResult after = classifySharedLoginReadyCharacter();
+				if (after == CharacterSwitchHelper.CharacterVerifyResult.MATCH) {
+					return true;
+				}
+				if (after == CharacterSwitchHelper.CharacterVerifyResult.MISMATCH) {
+					assisted.fail("bot still on wrong character after assisted sync");
+					logWarning("Shared login assisted: verify MISMATCH after settle");
+					return false;
+				}
+				logWarning("Shared login assisted: home/chrome visible but OCR inconclusive; retrying");
+			} else if (isReconnectVisible()) {
+				if (reconnectRetaps >= 2) {
+					assisted.fail("still on Reconnect after assisted taps");
+					logWarning("Shared login assisted: still on Reconnect after " + reconnectRetaps
+							+ " retaps — both sides may still be disconnected");
+					return false;
+				}
+				reconnectRetaps++;
+				logInfo("Shared login assisted: still on Reconnect; retap " + reconnectRetaps);
+				if (!tapReconnectButton()) {
+					logWarning("Shared login assisted: Reconnect retap missed");
+				}
+				sleepTask(CharacterSwitchHelper.CHARACTER_SWITCH_RELOAD_DELAY_MS);
+				continue;
+			}
+			sleepTask(1_500);
+		}
+		assisted.fail("assisted settle timed out before owned-character verify");
+		logWarning("Shared login assisted: settle timed out (botChar=" + botChar + ")");
+		return false;
 	}
 
 	private void notifySharedLoginAssistedCue(String cue) {
