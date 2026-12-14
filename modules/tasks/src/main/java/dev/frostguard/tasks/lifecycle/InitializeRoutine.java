@@ -1252,30 +1252,38 @@ public class InitializeRoutine extends DelayedTask {
 
 		SharedLoginAssistedBarrier.Session assisted = SharedLoginAssistedBarrier.begin(
 				pair, profile.getId(), human.getId());
-		String prompt = SharedLoginAssistedCues.nowPrompt(humanChar, botChar);
-		assisted.setCue(prompt);
-		try {
-			TelegramBotService.getInstance().sendSharedLoginNowPrompt(pair.sessionKey(), prompt);
-		} catch (RuntimeException notifyFailure) {
-			logWarning("Shared login assisted: Telegram NOW prompt failed: "
-					+ notifyFailure.getMessage());
-		}
-		logInfo("Shared login assisted: waiting for Telegram NOW (prep; no login race yet)");
-		boolean nowOk;
-		try {
-			nowOk = assisted.awaitNow(SharedLoginAssistedBarrier.DEFAULT_NOW_WAIT);
-		} catch (InterruptedException interrupted) {
-			Thread.currentThread().interrupt();
-			assisted.cancel("interrupted while waiting for NOW");
-			SharedLoginAssistedBarrier.drop(pair);
-			return false;
-		}
-		if (!nowOk) {
-			logWarning("Shared login assisted: NOW not received ("
-					+ (assisted.failureReason() == null ? "timeout/cancel" : assisted.failureReason())
-					+ ")");
-			SharedLoginAssistedBarrier.drop(pair);
-			return false;
+		// SOLO already chose the human character — do not ask "are you on your char?" again.
+		// Default phone sync: human Connect + bot Reconnect on NOW.
+		if (SharedLoginPresence.mode(pair) == SharedLoginPresence.Mode.HUMAN_HOLDING) {
+			SharedLoginAssistedBarrier.signalNow(
+					pair.sessionKey(), SharedLoginAssistedBarrier.ArmedRole.HUMAN_SWITCHER);
+			logInfo("Shared login assisted: SOLO presence — auto phone Connect sync (skip role prompt)");
+		} else {
+			String prompt = SharedLoginAssistedCues.nowPrompt(humanChar, botChar);
+			assisted.setCue(prompt);
+			try {
+				TelegramBotService.getInstance().sendSharedLoginNowPrompt(pair.sessionKey(), prompt);
+			} catch (RuntimeException notifyFailure) {
+				logWarning("Shared login assisted: Telegram role prompt failed: "
+						+ notifyFailure.getMessage());
+			}
+			logInfo("Shared login assisted: waiting for Telegram role choice (prep; no login race yet)");
+			boolean nowOk;
+			try {
+				nowOk = assisted.awaitNow(SharedLoginAssistedBarrier.DEFAULT_NOW_WAIT);
+			} catch (InterruptedException interrupted) {
+				Thread.currentThread().interrupt();
+				assisted.cancel("interrupted while waiting for role choice");
+				SharedLoginAssistedBarrier.drop(pair);
+				return false;
+			}
+			if (!nowOk) {
+				logWarning("Shared login assisted: role choice not received ("
+						+ (assisted.failureReason() == null ? "timeout/cancel" : assisted.failureReason())
+						+ ")");
+				SharedLoginAssistedBarrier.drop(pair);
+				return false;
+			}
 		}
 
 		awaitSharedLoginHomeOrReconnect();
@@ -1396,11 +1404,15 @@ public class InitializeRoutine extends DelayedTask {
 			sleepTask(500);
 		}
 
-		String nowCue = SharedLoginAssistedCues.humanSwitcherNow(humanChar);
+		long reconnectInSeconds = Math.max(1L,
+				SharedLoginAssistedBarrier.POST_NOW_HUMAN_BEAT.toSeconds());
+		String nowCue = SharedLoginAssistedCues.humanSwitcherNow(humanChar, reconnectInSeconds);
 		assisted.setCue(nowCue);
+		// Send NOW first and only then wait — never tap Reconnect before this message is sent.
 		notifySharedLoginAssistedCue(nowCue);
-		logInfo("Shared login assisted: NOW — human Connects on phone, bot Reconnects now");
-		// Short reaction window only: phone + Reconnect must land in the same 1–2s race.
+		logInfo("Shared login assisted: NOW sent — waiting "
+				+ SharedLoginAssistedBarrier.POST_NOW_HUMAN_BEAT.toMillis()
+				+ "ms for phone Connect, then bot Reconnect");
 		sleepTask(SharedLoginAssistedBarrier.POST_NOW_HUMAN_BEAT.toMillis());
 
 		if (!isReconnectVisible()) {
@@ -1411,7 +1423,7 @@ public class InitializeRoutine extends DelayedTask {
 			logWarning("Shared login assisted: Reconnect gone at NOW sync");
 			return false;
 		}
-		logInfo("Shared login assisted: tapping Reconnect (NOW sync)");
+		logInfo("Shared login assisted: tapping Reconnect after NOW delay");
 		if (!tapReconnectButton()) {
 			assisted.fail("bot Reconnect tap failed");
 			logError("Shared login assisted: Reconnect template tap failed");

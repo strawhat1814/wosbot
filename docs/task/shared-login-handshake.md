@@ -24,7 +24,7 @@ pair gate is ready. Only the bot side farms.
    - **NOW (I am on my char)** — bot is switcher (Connect to bot character, then human Reconnects when kicked).
    - **I will switch to my char** — human is switcher; after the cue, human Connects in-game; bot taps Reconnect.
 3. Prep wait for the first Telegram choice may be long. The Connect/Reconnect race stays short after the in-game NOW — do not hunt Telegram mid-Connect.
-4. **I will switch (phone):** human is already on Connect confirm on the *phone* → bot ensures emu Reconnect → ~5s arm → Telegram *NOW* → human Connects and bot Reconnects in the same ~1–2s window. Phone cannot be OCR'd; a post-Connect Telegram tap is too slow for the race.
+4. **SOLO phone sync:** SOLO already chose the human character (no second “are you on your char?” prompt). Bot ensures emu Reconnect → ~5s arm → Telegram *NOW* (sent first) → wait ~2.5s for delivery + phone Connect → bot taps Reconnect. Do not Reconnect before NOW is sent; 0.8s was too short and the human tapped Reconnect on the phone instead.
 5. Bot OCR-verifies only its owned character before opening the gate.
 
 Restart / ready-path **conclusive** wrong character re-enters handshake (dual or

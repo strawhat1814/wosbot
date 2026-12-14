@@ -277,12 +277,12 @@ public class TelegramBotService implements BotStateListener {
             ArrayNode kb = objectMapper.createArrayNode();
             ArrayNode row1 = objectMapper.createArrayNode();
             row1.add(objectMapper.createObjectNode()
-                    .put("text", "NOW (I am on my char)")
+                    .put("text", "Bot Connects")
                     .put("callback_data", "sl_now:" + pairKey));
             kb.add(row1);
             ArrayNode row2 = objectMapper.createArrayNode();
             row2.add(objectMapper.createObjectNode()
-                    .put("text", "I will switch to my char")
+                    .put("text", "Phone Connect sync")
                     .put("callback_data", "sl_hsw:" + pairKey));
             kb.add(row2);
             ArrayNode row3 = objectMapper.createArrayNode();
