@@ -639,7 +639,9 @@ public class TelegramWatcher {
               + "`/allstats`    — Full all-time statistics per profile\n"
               + "`/dailystats`  — Full Today (UTC) statistics per profile\n"
               + "`/logs`        — Download the Frostguard log\n"
-              + "`/profiles`    — View & toggle profiles on/off\n\n"
+              + "`/profiles`    — View & toggle profiles on/off\n"
+              + "`/solo`        — Play one shared-login character; bot farms the other\n"
+              + "`/dual`        — Back to dual Frostguard shared-login handshake\n\n"
               + "❓ *Help*\n"
               + "`/help`        — Show this message\n"
               + "`/whelp`       — Show help (works even if app is closed)\n\n"
@@ -678,6 +680,10 @@ public class TelegramWatcher {
             row4.add(mapper.createObjectNode().put("text", "ℹ️ STATUS"));
             row4.add(mapper.createObjectNode().put("text", "❓ HELP"));
             keyboard.add(row4);
+            ArrayNode rowSolo = mapper.createArrayNode();
+            rowSolo.add(mapper.createObjectNode().put("text", "👤 SOLO"));
+            rowSolo.add(mapper.createObjectNode().put("text", "🤝 DUAL"));
+            keyboard.add(rowSolo);
 
             ObjectNode markup = mapper.createObjectNode();
             markup.set("keyboard", keyboard);

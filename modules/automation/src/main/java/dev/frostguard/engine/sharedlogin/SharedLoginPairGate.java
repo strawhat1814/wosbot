@@ -8,8 +8,9 @@ import java.util.function.Function;
 import dev.frostguard.api.domain.AccountDescriptor;
 
 /**
- * Blocks automation for a shared-login pair until both sides have completed a
- * successful handshake on their owned characters. Until then only Initialize may run.
+ * Blocks automation for a shared-login pair until a successful handshake (dual,
+ * solo-offline, or human-assisted) has opened the gate. Human-held profiles stay
+ * blocked even when the pair gate is ready so only the bot side farms.
  */
 public final class SharedLoginPairGate {
 
@@ -44,24 +45,42 @@ public final class SharedLoginPairGate {
 
     /**
      * Unpaired profiles may automate. Paired profiles may automate only after a
-     * successful shared-login handshake for that pair.
+     * successful shared-login handshake for that pair, and never while marked
+     * human-held.
      */
     public static boolean allowsAutomation(AccountDescriptor profile) {
         Optional<SharedLoginPair> pair = SharedLoginRecovery.resolvePair(profile);
-        return pair.map(SharedLoginPairGate::isReady).orElse(true);
+        if (pair.isEmpty()) {
+            return true;
+        }
+        return allowsAutomation(profile, pair.get());
     }
 
     public static boolean allowsAutomation(
             AccountDescriptor profile,
             Function<Long, AccountDescriptor> lookup) {
         return SharedLoginPair.resolve(profile, lookup)
-                .map(SharedLoginPairGate::isReady)
+                .map(pair -> allowsAutomation(profile, pair))
                 .orElse(true);
+    }
+
+    private static boolean allowsAutomation(AccountDescriptor profile, SharedLoginPair pair) {
+        if (profile.getId() != null && SharedLoginPresence.isHumanHeld(pair, profile.getId())) {
+            return false;
+        }
+        return isReady(pair);
     }
 
     public static Optional<SharedLoginPair> pendingPair(AccountDescriptor profile) {
         Optional<SharedLoginPair> pair = SharedLoginRecovery.resolvePair(profile);
-        if (pair.isEmpty() || isReady(pair.get())) {
+        if (pair.isEmpty()) {
+            return Optional.empty();
+        }
+        if (profile.getId() != null && SharedLoginPresence.isHumanHeld(pair.get(), profile.getId())) {
+            // Human-held side is intentionally idle; not a "pending handshake" gate.
+            return Optional.empty();
+        }
+        if (isReady(pair.get())) {
             return Optional.empty();
         }
         return pair;

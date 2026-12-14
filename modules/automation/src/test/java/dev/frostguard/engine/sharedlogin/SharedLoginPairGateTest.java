@@ -15,6 +15,7 @@ class SharedLoginPairGateTest {
     @AfterEach
     void clear() {
         SharedLoginPairGate.clear();
+        SharedLoginPresence.clear();
     }
 
     @Test

@@ -51,6 +51,7 @@ import dev.frostguard.engine.service.ConfigService;
 import dev.frostguard.engine.service.LoggingService;
 import dev.frostguard.engine.sharedlogin.SharedLoginPair;
 import dev.frostguard.engine.sharedlogin.SharedLoginPairGate;
+import dev.frostguard.engine.sharedlogin.SharedLoginPresence;
 import dev.frostguard.engine.sharedlogin.SharedLoginRecovery;
 import dev.frostguard.engine.service.ProfileService;
 import dev.frostguard.engine.service.ScheduleService;
@@ -792,6 +793,12 @@ public class TaskQueue {
             batch.add(taskBacklog.poll());
 
         if (!SharedLoginPairGate.allowsAutomation(profile)) {
+            if (isSharedLoginHumanHeld()) {
+                batch.forEach(taskBacklog::offer);
+                broadcastStatus("Paused — shared login human-held");
+                statusModel.setDelayUntil(LocalDateTime.now().plusSeconds(15));
+                return null;
+            }
             DelayedTask initialize = batch.stream()
                     .filter(task -> task.getTpTask() == TpDailyTaskEnum.INITIALIZE)
                     .findFirst()
@@ -849,6 +856,13 @@ public class TaskQueue {
         }
     }
 
+    private boolean isSharedLoginHumanHeld() {
+        Optional<SharedLoginPair> pair = SharedLoginRecovery.resolvePair(profile);
+        return pair.isPresent()
+                && profile.getId() != null
+                && SharedLoginPresence.isHumanHeld(pair.get(), profile.getId());
+    }
+
     private void tryIdleInjection() {
         if (!SharedLoginPairGate.allowsAutomation(profile)) {
             return;
@@ -878,10 +892,15 @@ public class TaskQueue {
         }
         if (task.getTpTask() != TpDailyTaskEnum.INITIALIZE
                 && !SharedLoginPairGate.allowsAutomation(profile)) {
-            emitWarnTask(task, "Blocked — shared login not ready; only Initialize until characters match");
             synchronized (this) {
                 taskBacklog.offer(task);
             }
+            if (isSharedLoginHumanHeld()) {
+                emitWarnTask(task, "Blocked — shared login human-held");
+                broadcastStatus("Paused — shared login human-held");
+                return false;
+            }
+            emitWarnTask(task, "Blocked — shared login not ready; only Initialize until characters match");
             ensureSharedLoginInitializeQueued();
             broadcastStatus("Paused — shared login not ready");
             return false;

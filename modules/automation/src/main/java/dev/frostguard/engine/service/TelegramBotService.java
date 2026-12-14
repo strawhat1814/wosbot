@@ -43,11 +43,18 @@ import dev.frostguard.api.domain.TaskStateData;
 import dev.frostguard.engine.listener.BotStateListener;
 import dev.frostguard.engine.schedule.DelayedTask;
 import dev.frostguard.engine.schedule.DelayedTaskRegistry;
+import dev.frostguard.engine.schedule.TaskDispatcher;
 import dev.frostguard.engine.schedule.TaskQueue;
+import dev.frostguard.engine.sharedlogin.SharedLoginAssistedBarrier;
+import dev.frostguard.engine.sharedlogin.SharedLoginPair;
+import dev.frostguard.engine.sharedlogin.SharedLoginPairGate;
+import dev.frostguard.engine.sharedlogin.SharedLoginPresence;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.Optional;
 
 /**
  * Telegram Bot integration service.
@@ -233,6 +240,10 @@ public class TelegramBotService implements BotStateListener {
             Thread.ofVirtual().start(() -> handleLogsCommand(chatId));
         } else if (text.startsWith("/profiles") || text.contains("profiles")) {
             Thread.ofVirtual().start(() -> handleProfilesCommand(chatId, -1L));
+        } else if (text.startsWith("/solo") || text.contains("solo")) {
+            Thread.ofVirtual().start(() -> handleSoloCommand(chatId, -1L));
+        } else if (text.startsWith("/dual") || text.contains("dual")) {
+            Thread.ofVirtual().start(() -> handleDualCommand(chatId));
         } else if (text.startsWith("/closeemus") || text.contains("closeemus")
                 || text.contains("close emus") || text.contains("close emulators")) {
             Thread.ofVirtual().start(() -> handleCloseEmusCommand(chatId, -1L));
@@ -244,6 +255,53 @@ public class TelegramBotService implements BotStateListener {
             sendMessage(chatId, buildHelpMessage());
         } else {
             logger.debug("TelegramBotService: unrecognised command '{}' from chat {}", text, chatId);
+        }
+    }
+
+    /**
+     * Sends the assisted-handshake NOW prompt with inline role buttons.
+     * Called from Initialize while the bot side waits in prep (no login race yet).
+     */
+    public void sendSharedLoginNowPrompt(String pairKey, String prompt) {
+        if (!isRunning() || token == null || token.isBlank() || allowedChatId == 0L) {
+            return;
+        }
+        if (pairKey == null || pairKey.isBlank()) {
+            return;
+        }
+        try {
+            ObjectNode body = objectMapper.createObjectNode();
+            body.put("chat_id", allowedChatId);
+            body.put("text", prompt == null ? "Assisted shared login — tap NOW" : prompt);
+            body.put("parse_mode", "Markdown");
+            ArrayNode kb = objectMapper.createArrayNode();
+            ArrayNode row1 = objectMapper.createArrayNode();
+            row1.add(objectMapper.createObjectNode()
+                    .put("text", "NOW (I am on my char)")
+                    .put("callback_data", "sl_now:" + pairKey));
+            kb.add(row1);
+            ArrayNode row2 = objectMapper.createArrayNode();
+            row2.add(objectMapper.createObjectNode()
+                    .put("text", "I will switch to my char")
+                    .put("callback_data", "sl_hsw:" + pairKey));
+            kb.add(row2);
+            ArrayNode row3 = objectMapper.createArrayNode();
+            row3.add(objectMapper.createObjectNode()
+                    .put("text", "Cancel")
+                    .put("callback_data", "sl_cancel:" + pairKey));
+            kb.add(row3);
+            ObjectNode markup = objectMapper.createObjectNode();
+            markup.set("inline_keyboard", kb);
+            body.set("reply_markup", markup);
+            HttpRequest request = HttpRequest.newBuilder()
+                    .uri(URI.create(API_BASE + token + "/sendMessage"))
+                    .timeout(Duration.ofSeconds(10))
+                    .header("Content-Type", "application/json")
+                    .POST(HttpRequest.BodyPublishers.ofString(body.toString()))
+                    .build();
+            httpClient.send(request, HttpResponse.BodyHandlers.ofString());
+        } catch (Exception e) {
+            logger.warn("sendSharedLoginNowPrompt failed: {}", e.getMessage());
         }
     }
 
@@ -288,6 +346,10 @@ public class TelegramBotService implements BotStateListener {
                     "Download log files"));
             cmds.add(objectMapper.createObjectNode().put("command", "profiles").put("description",
                     "View & toggle profiles on/off"));
+            cmds.add(objectMapper.createObjectNode().put("command", "solo").put("description",
+                    "Human plays one shared-login character; bot farms the peer"));
+            cmds.add(objectMapper.createObjectNode().put("command", "dual").put("description",
+                    "Return shared-login pairs to dual Frostguard handshake"));
             cmds.add(objectMapper.createObjectNode().put("command", "closeemus").put("description",
                     "Close unused or all configured emulators"));
             cmds.add(objectMapper.createObjectNode().put("command", "adbreboot").put("description",
@@ -350,6 +412,8 @@ public class TelegramBotService implements BotStateListener {
                 + "`/dailystats`  — Full Today (UTC) statistics per profile\n"
                 + "`/logs`        — Download the Frostguard log\n"
                 + "`/profiles`    — View & toggle profiles on/off\n"
+                + "`/solo`        — Play one shared-login character; bot farms the other\n"
+                + "`/dual`        — Back to dual Frostguard shared-login handshake\n"
                 + "\n"
                 + "❓ *Help*\n"
                 + "`/help`        — Show this message\n"
@@ -629,6 +693,11 @@ public class TelegramBotService implements BotStateListener {
             row4.add(objectMapper.createObjectNode().put("text", "ℹ️ STATUS"));
             row4.add(objectMapper.createObjectNode().put("text", "❓ HELP"));
             keyboard.add(row4);
+
+            ArrayNode rowSolo = objectMapper.createArrayNode();
+            rowSolo.add(objectMapper.createObjectNode().put("text", "👤 SOLO"));
+            rowSolo.add(objectMapper.createObjectNode().put("text", "🤝 DUAL"));
+            keyboard.add(rowSolo);
 
             ObjectNode replyMarkup = objectMapper.createObjectNode();
             replyMarkup.set("keyboard", keyboard);
@@ -1004,6 +1073,43 @@ public class TelegramBotService implements BotStateListener {
                     answerCallbackQuery(callbackId, "📥 Downloading...");
                     sendDocument(chatId, currentLogPath().toString());
                 }
+                case "sl_solo" -> {
+                    if (parts.length < 2) {
+                        answerCallbackQuery(callbackId, "");
+                        return;
+                    }
+                    handleSoloPickCallback(callbackId, chatId, Long.parseLong(parts[1]));
+                }
+                case "sl_now" -> {
+                    String pairKey = joinCallbackPairKey(parts);
+                    if (pairKey == null) {
+                        answerCallbackQuery(callbackId, "");
+                        return;
+                    }
+                    handleAssistedNowCallback(callbackId, pairKey,
+                            SharedLoginAssistedBarrier.ArmedRole.BOT_SWITCHER);
+                }
+                case "sl_hsw" -> {
+                    String pairKey = joinCallbackPairKey(parts);
+                    if (pairKey == null) {
+                        answerCallbackQuery(callbackId, "");
+                        return;
+                    }
+                    handleAssistedNowCallback(callbackId, pairKey,
+                            SharedLoginAssistedBarrier.ArmedRole.HUMAN_SWITCHER);
+                }
+                case "sl_cancel" -> {
+                    String pairKey = joinCallbackPairKey(parts);
+                    if (pairKey == null) {
+                        answerCallbackQuery(callbackId, "");
+                        return;
+                    }
+                    handleAssistedCancelCallback(callbackId, pairKey);
+                }
+                case "sl_dual" -> {
+                    answerCallbackQuery(callbackId, "Dual mode");
+                    handleDualCommand(chatId);
+                }
                 default -> answerCallbackQuery(callbackId, "");
             }
         } catch (NumberFormatException e) {
@@ -1325,6 +1431,183 @@ public class TelegramBotService implements BotStateListener {
         } catch (Exception e) {
             logger.error("handleProfilesCommand failed: {}", e.getMessage());
         }
+    }
+
+    /** Rebuild {@code min:max} pair keys split by {@code callback_data} colons. */
+    private static String joinCallbackPairKey(String[] parts) {
+        if (parts == null || parts.length < 3) {
+            return null;
+        }
+        return parts[1] + ":" + parts[2];
+    }
+
+    private void handleSoloCommand(long chatId, long messageId) {
+        try {
+            List<SharedLoginPair> pairs = listSharedLoginPairs();
+            if (pairs.isEmpty()) {
+                sendMessage(chatId, "❌ No mutual shared-login pairs found.\n"
+                        + "Set *Shared login peer* on both profiles and give each a Character name.");
+                return;
+            }
+            StringBuilder sb = new StringBuilder();
+            sb.append("👤 *SOLO — pick the character you will play*\n");
+            sb.append("Bot farms the paired character. Your side stays paused.\n\n");
+            ArrayNode kb = objectMapper.createArrayNode();
+            for (SharedLoginPair pair : pairs) {
+                SharedLoginPresence.State presence = SharedLoginPresence.state(pair);
+                sb.append("Pair `").append(pair.sessionKey()).append("`");
+                if (presence.mode() == SharedLoginPresence.Mode.HUMAN_HOLDING) {
+                    sb.append(" · human-held");
+                } else if (presence.mode() == SharedLoginPresence.Mode.SOLO_OFFLINE) {
+                    sb.append(" · solo-offline");
+                }
+                sb.append('\n');
+                for (AccountDescriptor side : List.of(pair.first(), pair.second())) {
+                    String label = closeEmusOwnerLabel(side) + " (" + side.getName() + ")";
+                    ArrayNode row = objectMapper.createArrayNode();
+                    row.add(objectMapper.createObjectNode()
+                            .put("text", "Play " + label)
+                            .put("callback_data", "sl_solo:" + side.getId()));
+                    kb.add(row);
+                }
+                sb.append('\n');
+            }
+            ArrayNode dualRow = objectMapper.createArrayNode();
+            dualRow.add(objectMapper.createObjectNode()
+                    .put("text", "🤝 Back to DUAL")
+                    .put("callback_data", "sl_dual"));
+            kb.add(dualRow);
+            ObjectNode markup = objectMapper.createObjectNode();
+            markup.set("inline_keyboard", kb);
+            sendOrEditMessage(chatId, messageId, sb.toString(), markup, "Markdown");
+        } catch (Exception e) {
+            logger.error("handleSoloCommand failed: {}", e.getMessage());
+            sendMessage(chatId, "❌ SOLO panel failed: " + e.getMessage());
+        }
+    }
+
+    private void handleSoloPickCallback(String callbackId, long chatId, long humanProfileId) {
+        try {
+            AccountDescriptor human = findProfile(humanProfileId);
+            if (human == null) {
+                answerCallbackQuery(callbackId, "❌ Profile not found");
+                return;
+            }
+            Map<Long, AccountDescriptor> byId = profilesById();
+            Optional<SharedLoginPair> pairOpt = SharedLoginPair.resolve(human, byId::get);
+            if (pairOpt.isEmpty()) {
+                answerCallbackQuery(callbackId, "❌ Not in a shared-login pair");
+                return;
+            }
+            SharedLoginPair pair = pairOpt.get();
+            AccountDescriptor bot = pair.peerOf(humanProfileId);
+            SharedLoginPresence.setHumanHolding(pair, humanProfileId);
+            SharedLoginPairGate.markPending(pair);
+            SharedLoginAssistedBarrier.drop(pair);
+            answerCallbackQuery(callbackId, "SOLO: you play " + closeEmusOwnerLabel(human));
+            sendMessage(chatId, "👤 You play *" + closeEmusOwnerLabel(human)
+                    + "* (`" + human.getName() + "`)\n"
+                    + "🤖 Bot farms *" + closeEmusOwnerLabel(bot)
+                    + "* (`" + bot.getName() + "`)\n\n"
+                    + "Human-held profile is paused. Bot will run assisted handshake "
+                    + "(Telegram *NOW* when prompted).\n"
+                    + "Use *🤝 DUAL* when both sides should be Frostguard again.");
+            kickSharedLoginBotInitialize(bot.getId(), "telegram SOLO human holds "
+                    + human.getName());
+        } catch (Exception e) {
+            logger.error("handleSoloPickCallback failed: {}", e.getMessage());
+            answerCallbackQuery(callbackId, "❌ SOLO failed");
+        }
+    }
+
+    private void handleDualCommand(long chatId) {
+        try {
+            List<SharedLoginPair> pairs = listSharedLoginPairs();
+            if (pairs.isEmpty()) {
+                sendMessage(chatId, "❌ No mutual shared-login pairs found.");
+                return;
+            }
+            for (SharedLoginPair pair : pairs) {
+                SharedLoginPresence.setDual(pair);
+                SharedLoginPairGate.markPending(pair);
+                SharedLoginAssistedBarrier.drop(pair);
+                kickSharedLoginBotInitialize(pair.first().getId(), "telegram DUAL");
+                kickSharedLoginBotInitialize(pair.second().getId(), "telegram DUAL");
+            }
+            sendMessage(chatId, "🤝 Shared login set to *DUAL* for "
+                    + pairs.size() + " pair(s). Both sides will re-handshake.");
+        } catch (Exception e) {
+            logger.error("handleDualCommand failed: {}", e.getMessage());
+            sendMessage(chatId, "❌ DUAL failed: " + e.getMessage());
+        }
+    }
+
+    private void handleAssistedNowCallback(
+            String callbackId,
+            String pairKey,
+            SharedLoginAssistedBarrier.ArmedRole role) {
+        boolean ok = SharedLoginAssistedBarrier.signalNow(pairKey, role);
+        if (ok) {
+            answerCallbackQuery(callbackId, role == SharedLoginAssistedBarrier.ArmedRole.HUMAN_SWITCHER
+                    ? "Armed — switch in-game now"
+                    : "Armed — follow cue");
+        } else {
+            answerCallbackQuery(callbackId, "No active NOW wait");
+        }
+    }
+
+    private void handleAssistedCancelCallback(String callbackId, String pairKey) {
+        SharedLoginAssistedBarrier.Session session = SharedLoginAssistedBarrier.get(pairKey);
+        if (session != null) {
+            session.cancel("cancelled from Telegram");
+        }
+        SharedLoginAssistedBarrier.drop(pairKey);
+        answerCallbackQuery(callbackId, "Cancelled");
+    }
+
+    private void kickSharedLoginBotInitialize(Long profileId, String reason) {
+        if (profileId == null) {
+            return;
+        }
+        TaskDispatcher dispatcher = ScheduleService.obtain().getCoordinator();
+        if (dispatcher == null) {
+            return;
+        }
+        TaskQueue queue = dispatcher.getQueue(profileId);
+        if (queue == null) {
+            return;
+        }
+        queue.joinSharedLoginHandshake(reason);
+    }
+
+    private List<SharedLoginPair> listSharedLoginPairs() {
+        List<AccountDescriptor> profiles = ProfileService.obtain().fetchAllAccounts();
+        if (profiles == null || profiles.isEmpty()) {
+            return List.of();
+        }
+        Map<Long, AccountDescriptor> byId = profiles.stream()
+                .filter(p -> p.getId() != null)
+                .collect(Collectors.toMap(AccountDescriptor::getId, p -> p, (a, b) -> a));
+        Set<String> seen = new HashSet<>();
+        List<SharedLoginPair> pairs = new ArrayList<>();
+        for (AccountDescriptor profile : profiles) {
+            SharedLoginPair.resolve(profile, byId::get).ifPresent(pair -> {
+                if (seen.add(pair.sessionKey())) {
+                    pairs.add(pair);
+                }
+            });
+        }
+        return pairs;
+    }
+
+    private Map<Long, AccountDescriptor> profilesById() {
+        List<AccountDescriptor> profiles = ProfileService.obtain().fetchAllAccounts();
+        if (profiles == null || profiles.isEmpty()) {
+            return Map.of();
+        }
+        return profiles.stream()
+                .filter(p -> p.getId() != null)
+                .collect(Collectors.toMap(AccountDescriptor::getId, p -> p, (a, b) -> a));
     }
 
     private void handleProfileToggleCallback(String callbackId, long chatId, long messageId, long profileId) {

@@ -10,6 +10,7 @@ import dev.frostguard.engine.listener.StaminaChangeListener;
 import dev.frostguard.engine.schedule.preempt.PreemptionListener;
 import dev.frostguard.engine.schedule.preempt.PreemptionRule;
 import dev.frostguard.engine.service.*;
+import dev.frostguard.engine.sharedlogin.SharedLoginAssistedBarrier;
 import dev.frostguard.engine.sharedlogin.SharedLoginHandshakeCoordinator;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -134,6 +135,7 @@ public class TaskDispatcher implements PreemptionListener, StaminaChangeListener
         monitor.registerRule(new dev.frostguard.engine.schedule.preempt.BearTrapPreemptionRule());
         monitor.registerRule(new dev.frostguard.engine.schedule.preempt.GatherDeployPreemptionRule());
         monitor.registerRule(new dev.frostguard.engine.schedule.preempt.ManualRallyJoinPreemptionRule());
+        monitor.registerRule(new dev.frostguard.engine.schedule.preempt.FeastEventPreemptionRule());
         monitor.registerInjectionRule(new dev.frostguard.engine.schedule.inject.HelpAllianceInjectionRule());
         monitor.registerInjectionRule(new dev.frostguard.engine.schedule.inject.FurnaceUpgradeInjectionRule());
 
@@ -208,6 +210,7 @@ public class TaskDispatcher implements PreemptionListener, StaminaChangeListener
             // Drop in-flight handshake clocks so the next /startbot cannot reuse a
             // WAITING_PEER session abandoned mid-shutdown and fail peer-wait immediately.
             SharedLoginHandshakeCoordinator.shared().clear();
+            SharedLoginAssistedBarrier.clear();
             log.info("All {} queue worker(s) terminated", results.size());
         } else {
             log.error("Queue shutdown incomplete; retaining {} live queue(s): {}",

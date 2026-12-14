@@ -4,11 +4,35 @@ Two profiles can share one game account on different emulators. Link them with
 **Shared login peer** in Edit Profile (set on both). Each profile must have its
 own Character name (or ID): that character is the one that profile must end on.
 
+## Presence modes
+
+| Mode | How set | Behavior |
+|---|---|---|
+| **DUAL** (default) | Telegram `🤝 DUAL` / `/dual` | Coordinated Frostguard↔Frostguard handshake |
+| **SOLO_OFFLINE** | Auto when peer queue is missing | Bot verifies/switches **own** character only; gate opens for that side after conclusive match |
+| **HUMAN_HOLDING** | Telegram `👤 SOLO` → pick character | Operator plays that character; peer profile is the bot and runs an assisted handshake |
+
+Human-held profiles stay paused (`Paused — shared login human-held`) even when the
+pair gate is ready. Only the bot side farms.
+
+### Telegram assisted handshake (human + bot)
+
+1. Operator taps **SOLO** and picks the character they will play.
+2. Bot Initialize sends a Telegram prompt with:
+   - **NOW (I am on my char)** — bot is switcher (Connect to bot character, then human Reconnects when kicked).
+   - **I will switch to my char** — human is switcher; after the cue, human Connects in-game; bot taps Reconnect.
+3. Prep wait for NOW may be long. After NOW, FG arms and sends the in-game cue; the Connect/Reconnect race stays short and screen-driven — do not hunt Telegram mid-login.
+4. Bot OCR-verifies only its owned character before opening the gate.
+
+Restart / ready-path **conclusive** wrong character re-enters handshake (dual or
+assisted by current presence). Inconclusive OCR never opens the gate on solo /
+assisted paths.
+
 ## Behavior
 
 During `INITIALIZE`, a paired profile joins an in-process handshake instead of
-the normal character verify/switch path. Reconnection-time pauses are suppressed
-while the handshake is active.
+the normal character verify/switch path (unless presence selects solo/assisted).
+Reconnection-time pauses are suppressed while the dual handshake is active.
 
 The same recovery runs mid-day: if either paired profile hits Reconnect, both
 queues skip the reconnection-time pause, the peer’s non-Initialize task is

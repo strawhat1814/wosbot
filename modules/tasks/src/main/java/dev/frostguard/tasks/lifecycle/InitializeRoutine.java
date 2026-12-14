@@ -25,12 +25,16 @@ import dev.frostguard.engine.nav.CommonGameAreas;
 import dev.frostguard.engine.nav.CommonOCRSettings;
 import dev.frostguard.engine.service.ProfileService;
 import dev.frostguard.engine.service.ScheduleService;
+import dev.frostguard.engine.sharedlogin.SharedLoginAssistedBarrier;
+import dev.frostguard.engine.sharedlogin.SharedLoginAssistedCues;
 import dev.frostguard.engine.sharedlogin.SharedLoginDirective;
 import dev.frostguard.engine.sharedlogin.SharedLoginHandshakeCoordinator;
 import dev.frostguard.engine.sharedlogin.SharedLoginHandshakeSession;
 import dev.frostguard.engine.sharedlogin.SharedLoginObservation;
 import dev.frostguard.engine.sharedlogin.SharedLoginPair;
 import dev.frostguard.engine.sharedlogin.SharedLoginPairGate;
+import dev.frostguard.engine.sharedlogin.SharedLoginPeerQueues;
+import dev.frostguard.engine.sharedlogin.SharedLoginPresence;
 import dev.frostguard.vision.convert.ImageConverter;
 import dev.frostguard.vision.detection.CloseCrossDetector;
 import dev.frostguard.vision.match.OpenCvPatternLocator;
@@ -40,6 +44,7 @@ import java.io.IOException;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDateTime;
+import java.util.Objects;
 import java.util.function.BooleanSupplier;
 
 /**
@@ -199,6 +204,11 @@ public class InitializeRoutine extends DelayedTask {
 						.orElse(null))
 				.orElse(null);
 		if (sharedPair != null) {
+			if (SharedLoginPresence.isHumanHeld(sharedPair, profile.getId())) {
+				logInfo("Shared login human-held for this profile; Initialize no-op (bot peer farms)");
+				handleInitializationSuccess();
+				return;
+			}
 			// After a successful handshake, Initialize still runs before other tasks.
 			// Do not markPending / peer-kick again or the pair thrash-resets forever.
 			if (SharedLoginPairGate.isReady(sharedPair)) {
@@ -219,10 +229,11 @@ public class InitializeRoutine extends DelayedTask {
 					return;
 				}
 				logWarning("Shared login was ready but live character does not match; "
-						+ "re-handshaking");
+						+ "re-handshaking (session likely kicked the peer)");
 			}
 			SharedLoginPairGate.markPending(sharedPair);
-			if (!runSharedLoginHandshake(sharedPair)) {
+			boolean handshakeOk = runSharedLoginForPresence(sharedPair);
+			if (!handshakeOk) {
 				// Stay gated; keep Initialize retrying — no farming on the wrong character.
 				// Use a multi-minute backoff so a stuck inconclusive screen cannot burn
 				// another full SESSION_TIMEOUT * MAX_OUTER_ATTEMPTS cycle every few seconds.
@@ -1152,6 +1163,228 @@ public class InitializeRoutine extends DelayedTask {
 		}
 		
 		return true;
+	}
+
+	/**
+	 * Chooses dual, solo-offline, or human-assisted handshake from presence and
+	 * whether the peer Frostguard queue is live.
+	 */
+	private boolean runSharedLoginForPresence(SharedLoginPair pair) {
+		SharedLoginPresence.Mode mode = SharedLoginPresence.mode(pair);
+		if (mode == SharedLoginPresence.Mode.HUMAN_HOLDING) {
+			return runSharedLoginAssistedHandshake(pair);
+		}
+		boolean peerActive = SharedLoginPeerQueues.isPeerQueueActive(
+				pair,
+				profile.getId(),
+				peerId -> {
+					TaskDispatcher dispatcher = ScheduleService.obtain().getCoordinator();
+					return dispatcher != null && dispatcher.getQueue(peerId) != null;
+				});
+		if (!peerActive) {
+			SharedLoginPresence.setSoloOffline(pair);
+			logInfo("Shared login peer queue inactive; running solo offline path");
+			return runSharedLoginSolo(pair);
+		}
+		if (mode == SharedLoginPresence.Mode.SOLO_OFFLINE) {
+			// Peer came back — return to dual coordination.
+			SharedLoginPresence.setDual(pair);
+			logInfo("Shared login peer queue active again; leaving solo offline for dual handshake");
+		}
+		return runSharedLoginHandshake(pair);
+	}
+
+	/**
+	 * Peer offline: conclusive owned-character verify/switch only. Never opens the
+	 * gate on inconclusive OCR.
+	 */
+	private boolean runSharedLoginSolo(SharedLoginPair pair) {
+		SharedLoginPairGate.markPending(pair);
+		logInfo("Shared login solo offline for pair " + pair.sessionKey()
+				+ "; farming blocked until owned character matches");
+		awaitSharedLoginHomeOrReconnect();
+		if (isReconnectVisible()) {
+			if (!tapReconnectButton()) {
+				logWarning("Shared login solo: Reconnect visible but tap failed");
+				return false;
+			}
+			sleepTask(CharacterSwitchHelper.CHARACTER_SWITCH_RELOAD_DELAY_MS);
+			awaitSharedLoginHomeOrReconnect();
+		}
+		CharacterSwitchHelper.CharacterVerifyResult verify = classifySharedLoginReadyCharacter();
+		if (verify == CharacterSwitchHelper.CharacterVerifyResult.MATCH) {
+			logInfo("Shared login solo: already on owned character");
+			return true;
+		}
+		if (verify == CharacterSwitchHelper.CharacterVerifyResult.INCONCLUSIVE) {
+			logWarning("Shared login solo: character OCR inconclusive; not opening gate");
+			return false;
+		}
+		logInfo("Shared login solo: wrong character after restart/kick; switching to owned");
+		if (!characterSwitchHelper.switchToCharacter(profile)) {
+			logError("Shared login solo: character switch failed");
+			return false;
+		}
+		sleepTask(CharacterSwitchHelper.CHARACTER_SWITCH_RELOAD_DELAY_MS);
+		verify = classifySharedLoginReadyCharacter();
+		if (verify == CharacterSwitchHelper.CharacterVerifyResult.MATCH) {
+			logInfo("Shared login solo: owned character verified after switch");
+			return true;
+		}
+		logWarning("Shared login solo: verify after switch was " + verify);
+		return false;
+	}
+
+	/**
+	 * Human holds the peer character. Bot waits for Telegram NOW, cues the human,
+	 * then completes its Connect/Reconnect side from the emulator screen.
+	 */
+	private boolean runSharedLoginAssistedHandshake(SharedLoginPair pair) {
+		AccountDescriptor human = SharedLoginPresence.humanProfile(pair).orElse(null);
+		AccountDescriptor bot = SharedLoginPresence.botProfile(pair).orElse(null);
+		if (human == null || bot == null || !Objects.equals(bot.getId(), profile.getId())) {
+			logError("Shared login assisted: this profile is not the bot side");
+			return false;
+		}
+		SharedLoginPairGate.markPending(pair);
+		String humanChar = human.getCharacterName() == null ? "?" : human.getCharacterName().trim();
+		String botChar = profile.getCharacterName() == null ? "?" : profile.getCharacterName().trim();
+
+		SharedLoginAssistedBarrier.Session assisted = SharedLoginAssistedBarrier.begin(
+				pair, profile.getId(), human.getId());
+		String prompt = SharedLoginAssistedCues.nowPrompt(humanChar, botChar);
+		assisted.setCue(prompt);
+		try {
+			TelegramBotService.getInstance().sendSharedLoginNowPrompt(pair.sessionKey(), prompt);
+		} catch (RuntimeException notifyFailure) {
+			logWarning("Shared login assisted: Telegram NOW prompt failed: "
+					+ notifyFailure.getMessage());
+		}
+		logInfo("Shared login assisted: waiting for Telegram NOW (prep; no login race yet)");
+		boolean nowOk;
+		try {
+			nowOk = assisted.awaitNow(SharedLoginAssistedBarrier.DEFAULT_NOW_WAIT);
+		} catch (InterruptedException interrupted) {
+			Thread.currentThread().interrupt();
+			assisted.cancel("interrupted while waiting for NOW");
+			SharedLoginAssistedBarrier.drop(pair);
+			return false;
+		}
+		if (!nowOk) {
+			logWarning("Shared login assisted: NOW not received ("
+					+ (assisted.failureReason() == null ? "timeout/cancel" : assisted.failureReason())
+					+ ")");
+			SharedLoginAssistedBarrier.drop(pair);
+			return false;
+		}
+
+		awaitSharedLoginHomeOrReconnect();
+		dismissQuitGameIfPresent();
+		boolean botOnReconnect = isReconnectVisible();
+		boolean botOnHome = !botOnReconnect
+				&& (searchForHomeScreen() || searchForSharedLoginGameplayChrome());
+		if (botOnHome) {
+			CharacterSwitchHelper.CharacterVerifyResult live = classifySharedLoginReadyCharacter();
+			if (live == CharacterSwitchHelper.CharacterVerifyResult.MATCH) {
+				String cue = SharedLoginAssistedCues.alreadyReady(botChar);
+				assisted.setCue(cue);
+				notifySharedLoginAssistedCue(cue);
+				logInfo("Shared login assisted: bot already on owned character");
+				SharedLoginAssistedBarrier.drop(pair);
+				return true;
+			}
+		}
+
+		SharedLoginAssistedBarrier.ArmedRole role = assisted.armedRole();
+		if (role == SharedLoginAssistedBarrier.ArmedRole.BOT_SWITCHER) {
+			String cue = SharedLoginAssistedCues.botIsSwitcher(botChar, humanChar);
+			assisted.setCue(cue);
+			notifySharedLoginAssistedCue(cue);
+			logInfo("Shared login assisted: bot is switcher — " + cue.replace('\n', ' '));
+			if (botOnReconnect) {
+				if (!tapReconnectButton()) {
+					assisted.fail("prep Reconnect tap failed");
+					SharedLoginAssistedBarrier.drop(pair);
+					return false;
+				}
+				sleepTask(CharacterSwitchHelper.CHARACTER_SWITCH_RELOAD_DELAY_MS);
+				awaitSharedLoginHomeOrReconnect();
+			}
+			if (characterSwitchHelper.verifyCurrentCharacter(profile)) {
+				SharedLoginAssistedBarrier.drop(pair);
+				return true;
+			}
+			boolean switched = characterSwitchHelper.switchToCharacter(
+					botChar,
+					null,
+					false,
+					true);
+			if (!switched) {
+				assisted.fail("bot Switch/Connect failed");
+				SharedLoginAssistedBarrier.drop(pair);
+				return false;
+			}
+			sleepTask(CharacterSwitchHelper.CHARACTER_SWITCH_RELOAD_DELAY_MS);
+		} else {
+			String cue = SharedLoginAssistedCues.botIsWaiter(humanChar);
+			assisted.setCue(cue);
+			notifySharedLoginAssistedCue(cue);
+			logInfo("Shared login assisted: human is switcher — bot waits then Reconnects");
+			// If Reconnect is already up, give the human a short window to Connect
+			// after the cue before we tap — do not require a second Telegram trip.
+			if (isReconnectVisible()) {
+				sleepTask(2_500);
+			}
+			Instant syncDeadline = Instant.now().plus(SharedLoginAssistedBarrier.ARMED_SYNC_BUDGET);
+			while (Instant.now().isBefore(syncDeadline)) {
+				checkPreemption();
+				if (isReconnectVisible()) {
+					break;
+				}
+				sleepTask(500);
+			}
+			if (!isReconnectVisible()) {
+				if (characterSwitchHelper.verifyCurrentCharacter(profile)) {
+					SharedLoginAssistedBarrier.drop(pair);
+					return true;
+				}
+				assisted.fail("expected Reconnect after human Connect");
+				SharedLoginAssistedBarrier.drop(pair);
+				return false;
+			}
+			if (!tapReconnectButton()) {
+				assisted.fail("bot Reconnect tap failed");
+				SharedLoginAssistedBarrier.drop(pair);
+				return false;
+			}
+			sleepTask(CharacterSwitchHelper.CHARACTER_SWITCH_RELOAD_DELAY_MS);
+		}
+
+		CharacterSwitchHelper.CharacterVerifyResult after = classifySharedLoginReadyCharacter();
+		if (after != CharacterSwitchHelper.CharacterVerifyResult.MATCH) {
+			assisted.fail("bot character verify after assisted sync was " + after);
+			logWarning("Shared login assisted: verify failed (" + after + ")");
+			SharedLoginAssistedBarrier.drop(pair);
+			return false;
+		}
+		logInfo("Shared login assisted: bot verified on owned character");
+		try {
+			TelegramBotService.getInstance().notifyAllowedChat(
+					"✅ Assisted handshake done. Bot on *" + botChar
+							+ "*. You should be on *" + humanChar + "*.");
+		} catch (RuntimeException ignored) {
+			// notify is best-effort
+		}
+		SharedLoginAssistedBarrier.drop(pair);
+		return true;
+	}
+
+	private void notifySharedLoginAssistedCue(String cue) {
+		try {
+			TelegramBotService.getInstance().notifyAllowedChat("👉 " + cue);
+		} catch (RuntimeException notifyFailure) {
+			logWarning("Shared login assisted cue notify failed: " + notifyFailure.getMessage());
+		}
 	}
 
 	/**
