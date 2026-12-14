@@ -306,6 +306,48 @@ public class TelegramBotService implements BotStateListener {
     }
 
     /**
+     * In-game NOW for human-switcher: human Connects, then taps I Connected so the
+     * bot knows before tapping Reconnect.
+     */
+    public void sendSharedLoginConnectedPrompt(String pairKey, String prompt) {
+        if (!isRunning() || token == null || token.isBlank() || allowedChatId == 0L) {
+            return;
+        }
+        if (pairKey == null || pairKey.isBlank()) {
+            return;
+        }
+        try {
+            ObjectNode body = objectMapper.createObjectNode();
+            body.put("chat_id", allowedChatId);
+            body.put("text", prompt == null ? "NOW — Connect, then tap I Connected" : prompt);
+            body.put("parse_mode", "Markdown");
+            ArrayNode kb = objectMapper.createArrayNode();
+            ArrayNode row = objectMapper.createArrayNode();
+            row.add(objectMapper.createObjectNode()
+                    .put("text", "I Connected")
+                    .put("callback_data", "sl_conn:" + pairKey));
+            kb.add(row);
+            ArrayNode cancel = objectMapper.createArrayNode();
+            cancel.add(objectMapper.createObjectNode()
+                    .put("text", "Cancel")
+                    .put("callback_data", "sl_cancel:" + pairKey));
+            kb.add(cancel);
+            ObjectNode markup = objectMapper.createObjectNode();
+            markup.set("inline_keyboard", kb);
+            body.set("reply_markup", markup);
+            HttpRequest request = HttpRequest.newBuilder()
+                    .uri(URI.create(API_BASE + token + "/sendMessage"))
+                    .timeout(Duration.ofSeconds(10))
+                    .header("Content-Type", "application/json")
+                    .POST(HttpRequest.BodyPublishers.ofString(body.toString()))
+                    .build();
+            httpClient.send(request, HttpResponse.BodyHandlers.ofString());
+        } catch (Exception e) {
+            logger.warn("sendSharedLoginConnectedPrompt failed: {}", e.getMessage());
+        }
+    }
+
+    /**
      * Dispatch an inline-keyboard callback forwarded from TelegramWatcher.
      * Runs on a virtual thread so the watcher HTTP response is returned immediately.
      */
@@ -1098,6 +1140,14 @@ public class TelegramBotService implements BotStateListener {
                     handleAssistedNowCallback(callbackId, pairKey,
                             SharedLoginAssistedBarrier.ArmedRole.HUMAN_SWITCHER);
                 }
+                case "sl_conn" -> {
+                    String pairKey = joinCallbackPairKey(parts);
+                    if (pairKey == null) {
+                        answerCallbackQuery(callbackId, "");
+                        return;
+                    }
+                    handleAssistedConnectedCallback(callbackId, pairKey);
+                }
                 case "sl_cancel" -> {
                     String pairKey = joinCallbackPairKey(parts);
                     if (pairKey == null) {
@@ -1554,6 +1604,11 @@ public class TelegramBotService implements BotStateListener {
         } else {
             answerCallbackQuery(callbackId, "No active NOW wait");
         }
+    }
+
+    private void handleAssistedConnectedCallback(String callbackId, String pairKey) {
+        boolean ok = SharedLoginAssistedBarrier.signalHumanConnected(pairKey);
+        answerCallbackQuery(callbackId, ok ? "Connected — bot Reconnecting" : "No active wait");
     }
 
     private void handleAssistedCancelCallback(String callbackId, String pairKey) {

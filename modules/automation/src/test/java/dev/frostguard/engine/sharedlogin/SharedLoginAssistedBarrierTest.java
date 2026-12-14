@@ -46,6 +46,30 @@ class SharedLoginAssistedBarrierTest {
     }
 
     @Test
+    void signalHumanConnectedReleasesWait() throws Exception {
+        SharedLoginPair pair = pair();
+        SharedLoginAssistedBarrier.Session session =
+                SharedLoginAssistedBarrier.begin(pair, 2L, 1L);
+        assertTrue(SharedLoginAssistedBarrier.signalNow(
+                pair.sessionKey(), SharedLoginAssistedBarrier.ArmedRole.HUMAN_SWITCHER));
+        session.beginAwaitHumanConnected();
+        AtomicBoolean connected = new AtomicBoolean();
+        Thread waiter = new Thread(() -> {
+            try {
+                connected.set(session.awaitHumanConnected(Duration.ofSeconds(2)));
+            } catch (InterruptedException interrupted) {
+                Thread.currentThread().interrupt();
+            }
+        }, "assisted-connected-waiter");
+        waiter.start();
+        Thread.sleep(50);
+        assertTrue(SharedLoginAssistedBarrier.signalHumanConnected(pair.sessionKey()));
+        waiter.join(2_000);
+        assertTrue(connected.get());
+        assertTrue(session.isHumanConnected());
+    }
+
+    @Test
     void cancelFailsAwaitNow() throws Exception {
         SharedLoginPair pair = pair();
         SharedLoginAssistedBarrier.Session session =

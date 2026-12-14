@@ -1326,7 +1326,7 @@ public class InitializeRoutine extends DelayedTask {
 			}
 			sleepTask(CharacterSwitchHelper.CHARACTER_SWITCH_RELOAD_DELAY_MS);
 		} else {
-			if (!runAssistedHumanSwitcherWaiter(assisted, humanChar)) {
+			if (!runAssistedHumanSwitcherWaiter(assisted, human, humanChar)) {
 				SharedLoginAssistedBarrier.drop(pair);
 				return false;
 			}
@@ -1349,18 +1349,19 @@ public class InitializeRoutine extends DelayedTask {
 	}
 
 	/**
-	 * Human already on Connect confirm → "I will switch" → bot arms ~5s → NOW →
-	 * human taps Connect → bot taps Reconnect on the disconnected emu.
+	 * Human already on Connect confirm → "I will switch" → arm → NOW → human
+	 * Connects and confirms (Telegram or human-emu watch) → bot Reconnects.
 	 */
 	private boolean runAssistedHumanSwitcherWaiter(
 			SharedLoginAssistedBarrier.Session assisted,
+			AccountDescriptor human,
 			String humanChar) {
 		long armSeconds = SharedLoginAssistedBarrier.PRE_NOW_ARM.toSeconds();
 		String armCue = SharedLoginAssistedCues.humanSwitcherArm(humanChar, armSeconds);
 		assisted.setCue(armCue);
 		notifySharedLoginAssistedCue(armCue);
 		logInfo("Shared login assisted: human switcher — arm " + armSeconds
-				+ "s then NOW (you Connect, bot Reconnects)");
+				+ "s, NOW, wait for I Connected, then bot Reconnect");
 
 		if (!isReconnectVisible()) {
 			logInfo("Shared login assisted: bot not on Reconnect yet; waiting before NOW");
@@ -1396,27 +1397,97 @@ public class InitializeRoutine extends DelayedTask {
 			sleepTask(500);
 		}
 
+		assisted.beginAwaitHumanConnected();
 		String nowCue = SharedLoginAssistedCues.humanSwitcherNow(humanChar);
 		assisted.setCue(nowCue);
-		notifySharedLoginAssistedCue(nowCue);
-		logInfo("Shared login assisted: NOW — human Connects, bot taps Reconnect");
-		sleepTask(SharedLoginAssistedBarrier.POST_NOW_HUMAN_BEAT.toMillis());
+		try {
+			TelegramBotService.getInstance().sendSharedLoginConnectedPrompt(
+					assisted.pairKey(), nowCue);
+		} catch (RuntimeException notifyFailure) {
+			logWarning("Shared login assisted: NOW/I Connected prompt failed: "
+					+ notifyFailure.getMessage());
+			notifySharedLoginAssistedCue(nowCue);
+		}
+		logInfo("Shared login assisted: NOW sent — waiting for human Connect confirm");
+
+		Instant connectDeadline = Instant.now().plus(SharedLoginAssistedBarrier.ARMED_SYNC_BUDGET);
+		while (!assisted.isHumanConnected() && Instant.now().isBefore(connectDeadline)) {
+			checkPreemption();
+			if (humanEmulatorLooksInGame(human)) {
+				logInfo("Shared login assisted: human emu looks in-game; treating as Connected");
+				assisted.signalHumanConnected();
+				break;
+			}
+			try {
+				assisted.awaitHumanConnected(Duration.ofMillis(400));
+			} catch (InterruptedException interrupted) {
+				Thread.currentThread().interrupt();
+				assisted.cancel("interrupted waiting for human Connect");
+				return false;
+			}
+		}
+		if (!assisted.isHumanConnected()) {
+			assisted.fail("human Connect was not confirmed after NOW");
+			logWarning("Shared login assisted: no I Connected / human-emu signal after NOW");
+			return false;
+		}
 
 		if (!isReconnectVisible()) {
 			if (characterSwitchHelper.verifyCurrentCharacter(profile)) {
 				return true;
 			}
 			assisted.fail("Reconnect disappeared before bot tap");
-			logWarning("Shared login assisted: Reconnect gone at NOW tap time");
+			logWarning("Shared login assisted: Reconnect gone after human Connected");
 			return false;
 		}
-		logInfo("Shared login assisted: tapping Reconnect now");
+		logInfo("Shared login assisted: human Connected confirmed; tapping Reconnect");
+		notifySharedLoginAssistedCue("Bot tapping *Reconnect* now…");
 		if (!tapReconnectButton()) {
 			assisted.fail("bot Reconnect tap failed");
 			logError("Shared login assisted: Reconnect template tap failed");
 			return false;
 		}
 		return true;
+	}
+
+	/** True when the human-held emulator shows home/world/chrome (Connect likely finished). */
+	private boolean humanEmulatorLooksInGame(AccountDescriptor human) {
+		if (human == null || human.getEmulatorNumber() == null || human.getEmulatorNumber().isBlank()) {
+			return false;
+		}
+		String humanEmu = human.getEmulatorNumber().trim();
+		try {
+			RawImageData frame = emuManager.captureScreen(humanEmu);
+			if (frame == null || !frame.isValid()) {
+				return false;
+			}
+			ImageSearchResultData home = emuManager.locatePattern(
+					humanEmu, frame, TemplatesEnum.GAME_HOME_FURNACE, STARTUP_PATTERN_THRESHOLD);
+			if (home != null && home.isFound()) {
+				return true;
+			}
+			ImageSearchResultData world = emuManager.locatePattern(
+					humanEmu, frame, TemplatesEnum.GAME_HOME_WORLD, STARTUP_PATTERN_THRESHOLD);
+			if (world != null && world.isFound()) {
+				return true;
+			}
+			TemplatesEnum[] markers = {
+					TemplatesEnum.GAME_HOME_PETS,
+					TemplatesEnum.GAME_HOME_INTEL,
+					TemplatesEnum.GAME_HOME_BOTTOM_BAR_SHOP_BUTTON
+			};
+			for (TemplatesEnum marker : markers) {
+				ImageSearchResultData hit = emuManager.locatePattern(
+						humanEmu, frame, marker, STARTUP_PATTERN_THRESHOLD);
+				if (hit != null && hit.isFound()) {
+					return true;
+				}
+			}
+		} catch (RuntimeException captureFailure) {
+			logWarning("Shared login assisted: human-emu watch failed: "
+					+ captureFailure.getMessage());
+		}
+		return false;
 	}
 
 	/**

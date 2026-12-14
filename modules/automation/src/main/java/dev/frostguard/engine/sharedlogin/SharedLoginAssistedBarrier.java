@@ -32,6 +32,7 @@ public final class SharedLoginAssistedBarrier {
         IDLE,
         AWAITING_NOW,
         ARMED,
+        AWAITING_HUMAN_CONNECT,
         CANCELLED,
         FAILED
     }
@@ -48,11 +49,13 @@ public final class SharedLoginAssistedBarrier {
         private final long humanProfileId;
         private final AtomicReference<Phase> phase = new AtomicReference<>(Phase.IDLE);
         private final AtomicReference<CountDownLatch> nowLatch = new AtomicReference<>();
+        private final AtomicReference<CountDownLatch> connectedLatch = new AtomicReference<>();
         private final AtomicReference<String> failureReason = new AtomicReference<>();
         private final AtomicReference<String> cue = new AtomicReference<>();
         private final AtomicReference<ArmedRole> armedRole =
                 new AtomicReference<>(ArmedRole.BOT_SWITCHER);
         private volatile Instant armedAt;
+        private volatile boolean humanConnected;
 
         Session(String pairKey, long botProfileId, long humanProfileId) {
             this.pairKey = pairKey;
@@ -96,8 +99,10 @@ public final class SharedLoginAssistedBarrier {
             phase.set(Phase.AWAITING_NOW);
             failureReason.set(null);
             armedAt = null;
+            humanConnected = false;
             armedRole.set(ArmedRole.BOT_SWITCHER);
             nowLatch.set(new CountDownLatch(1));
+            connectedLatch.set(null);
         }
 
         public boolean awaitNow(Duration timeout) throws InterruptedException {
@@ -124,8 +129,46 @@ public final class SharedLoginAssistedBarrier {
             return true;
         }
 
+        /** After in-game NOW, wait for Telegram "I Connected" (or markConnected from emu watch). */
+        public synchronized void beginAwaitHumanConnected() {
+            humanConnected = false;
+            phase.set(Phase.AWAITING_HUMAN_CONNECT);
+            connectedLatch.set(new CountDownLatch(1));
+        }
+
+        public boolean awaitHumanConnected(Duration timeout) throws InterruptedException {
+            if (humanConnected) {
+                return true;
+            }
+            CountDownLatch latch = connectedLatch.get();
+            if (latch == null) {
+                return false;
+            }
+            latch.await(timeout.toMillis(), TimeUnit.MILLISECONDS);
+            return humanConnected;
+        }
+
+        public synchronized boolean signalHumanConnected() {
+            Phase current = phase.get();
+            if (current != Phase.AWAITING_HUMAN_CONNECT && current != Phase.ARMED) {
+                return false;
+            }
+            phase.set(Phase.AWAITING_HUMAN_CONNECT);
+            humanConnected = true;
+            CountDownLatch latch = connectedLatch.get();
+            if (latch != null) {
+                latch.countDown();
+            }
+            return true;
+        }
+
+        public boolean isHumanConnected() {
+            return humanConnected;
+        }
+
         public boolean isArmed() {
-            return phase.get() == Phase.ARMED;
+            Phase p = phase.get();
+            return p == Phase.ARMED || p == Phase.AWAITING_HUMAN_CONNECT;
         }
 
         public boolean armedExpired(Duration budget) {
@@ -136,18 +179,23 @@ public final class SharedLoginAssistedBarrier {
         public synchronized void cancel(String reason) {
             phase.set(Phase.CANCELLED);
             failureReason.set(reason);
-            CountDownLatch latch = nowLatch.get();
-            if (latch != null) {
-                latch.countDown();
-            }
+            releaseLatches();
         }
 
         public synchronized void fail(String reason) {
             phase.set(Phase.FAILED);
             failureReason.set(reason);
-            CountDownLatch latch = nowLatch.get();
-            if (latch != null) {
-                latch.countDown();
+            releaseLatches();
+        }
+
+        private void releaseLatches() {
+            CountDownLatch now = nowLatch.get();
+            if (now != null) {
+                now.countDown();
+            }
+            CountDownLatch connected = connectedLatch.get();
+            if (connected != null) {
+                connected.countDown();
             }
         }
     }
@@ -194,6 +242,11 @@ public final class SharedLoginAssistedBarrier {
     public static boolean signalNow(String pairKey, ArmedRole role) {
         Session session = get(pairKey);
         return session != null && session.signalNow(role);
+    }
+
+    public static boolean signalHumanConnected(String pairKey) {
+        Session session = get(pairKey);
+        return session != null && session.signalHumanConnected();
     }
 
     public static void drop(String pairKey) {

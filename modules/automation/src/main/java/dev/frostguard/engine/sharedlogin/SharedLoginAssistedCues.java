@@ -23,11 +23,14 @@ public final class SharedLoginAssistedCues {
                 + "Bot arms for " + armSeconds + "s, then sends *NOW*.";
     }
 
-    /** In-game sync gun: human Connects; bot Reconnects on the disconnected emu. */
+    /**
+     * In-game sync gun: human taps Connect, then confirms so the bot knows before
+     * tapping Reconnect on the disconnected emu.
+     */
     public static String humanSwitcherNow(String humanCharacter) {
-        return "NOW — tap *Connect* to *" + safe(humanCharacter)
-                + "*!\n"
-                + "Bot taps *Reconnect* on the disconnected emulator.";
+        return "*NOW* — tap *Connect* to *" + safe(humanCharacter) + "* in the game.\n"
+                + "Then tap *I Connected* below (or wait if your FG emu is watched).\n"
+                + "Bot taps *Reconnect* only after that.";
     }
 
     public static String alreadyReady(String botCharacter) {
@@ -41,8 +44,9 @@ public final class SharedLoginAssistedCues {
                 + "• *NOW (I am on " + safe(humanCharacter) + ")* — bot will Connect to "
                 + safe(botCharacter) + " and kick you; then tap Reconnect.\n"
                 + "• *I will switch to " + safe(humanCharacter) + "* — open Switch, stop on "
-                + "*Connect* confirm; bot counts ~5s then says NOW; you Connect; bot Reconnects.\n\n"
-                + "Do not hunt Telegram mid-Connect.";
+                + "*Connect* confirm; bot sends NOW; you Connect then tap *I Connected*; "
+                + "bot Reconnects.\n\n"
+                + "Do not hunt menus mid-Connect — keep the *I Connected* button on screen.";
     }
 
     private static String safe(String value) {

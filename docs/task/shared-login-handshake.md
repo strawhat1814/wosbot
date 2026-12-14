@@ -22,7 +22,7 @@ pair gate is ready. Only the bot side farms.
    - **NOW (I am on my char)** — bot is switcher (Connect to bot character, then human Reconnects when kicked).
    - **I will switch to my char** — human is switcher; after the cue, human Connects in-game; bot taps Reconnect.
 3. Prep wait for the first Telegram choice may be long. The Connect/Reconnect race stays short after the in-game NOW — do not hunt Telegram mid-Connect.
-4. **I will switch:** human is already on Connect confirm → bot ensures its emu shows Reconnect → ~5s arm → Telegram *NOW* → human taps Connect → bot taps Reconnect → settle/retap if needed → OCR verify. Do not guess Connect from a blind grace alone.
+4. **I will switch:** human is already on Connect confirm → bot ensures its emu shows Reconnect → ~5s arm → Telegram *NOW* → human taps Connect → human taps *I Connected* (or human FG emu shows home/chrome) → bot taps Reconnect → settle/retap → OCR verify. Bot must not guess the Connect moment from a blind delay.
 5. Bot OCR-verifies only its owned character before opening the gate.
 
 Restart / ready-path **conclusive** wrong character re-enters handshake (dual or
