@@ -23,8 +23,11 @@ public final class SharedLoginAssistedBarrier {
      * long before sending the in-game NOW (human already on Connect confirm).
      */
     public static final Duration PRE_NOW_ARM = Duration.ofSeconds(5);
-    /** Brief beat after NOW so the human can tap Connect before bot Reconnect. */
-    public static final Duration POST_NOW_HUMAN_BEAT = Duration.ofMillis(700);
+    /**
+     * After Telegram NOW, only this short beat before bot Reconnect — phone Connect
+     * and emu Reconnect must land within ~1–2s. No I Connected wait (too slow).
+     */
+    public static final Duration POST_NOW_HUMAN_BEAT = Duration.ofMillis(800);
     /** Post-tap settle window while loading / ads clear before character verify. */
     public static final Duration POST_RECONNECT_SETTLE = Duration.ofSeconds(45);
 

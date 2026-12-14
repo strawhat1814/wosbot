@@ -24,13 +24,13 @@ public final class SharedLoginAssistedCues {
     }
 
     /**
-     * In-game sync gun: human taps Connect, then confirms so the bot knows before
-     * tapping Reconnect on the disconnected emu.
+     * Sync gun for phone + bot: human Connects and bot Reconnects in the same
+     * 1–2s window. No Telegram confirm after — that is too slow for the race.
      */
     public static String humanSwitcherNow(String humanCharacter) {
-        return "*NOW* — tap *Connect* to *" + safe(humanCharacter) + "* in the game.\n"
-                + "Then tap *I Connected* below (or wait if your FG emu is watched).\n"
-                + "Bot taps *Reconnect* only after that.";
+        return "*NOW* — tap *Connect* to *" + safe(humanCharacter)
+                + "* on your phone *immediately*.\n"
+                + "Bot taps *Reconnect* on the emu in the same second — do not open Telegram.";
     }
 
     public static String alreadyReady(String botCharacter) {
@@ -43,10 +43,10 @@ public final class SharedLoginAssistedCues {
                 + "Get ready in-game, then pick one:\n"
                 + "• *NOW (I am on " + safe(humanCharacter) + ")* — bot will Connect to "
                 + safe(botCharacter) + " and kick you; then tap Reconnect.\n"
-                + "• *I will switch to " + safe(humanCharacter) + "* — open Switch, stop on "
-                + "*Connect* confirm; bot sends NOW; you Connect then tap *I Connected*; "
-                + "bot Reconnects.\n\n"
-                + "Do not hunt menus mid-Connect — keep the *I Connected* button on screen.";
+                + "• *I will switch to " + safe(humanCharacter) + "* — open Switch on your *phone*, "
+                + "stop on *Connect* confirm; bot arms ~5s then sends *NOW*; you Connect and "
+                + "bot Reconnects together (no second Telegram tap).\n\n"
+                + "Phone cannot be watched — NOW is the shared timer.";
     }
 
     private static String safe(String value) {

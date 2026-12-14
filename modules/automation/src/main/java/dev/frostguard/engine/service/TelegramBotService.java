@@ -1599,7 +1599,7 @@ public class TelegramBotService implements BotStateListener {
         boolean ok = SharedLoginAssistedBarrier.signalNow(pairKey, role);
         if (ok) {
             answerCallbackQuery(callbackId, role == SharedLoginAssistedBarrier.ArmedRole.HUMAN_SWITCHER
-                    ? "Wait for NOW — then Connect"
+                    ? "Stay on Connect — wait for NOW"
                     : "Armed — follow cue");
         } else {
             answerCallbackQuery(callbackId, "No active NOW wait");
