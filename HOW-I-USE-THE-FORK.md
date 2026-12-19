@@ -11,10 +11,11 @@ installed **Frostguard Nightly** app. Your overnight bot can keep running.
 |---|---|
 | **Official repo** | `Shederator/wosbot` — Git nickname: `origin` |
 | **Your fork** | `strawhat1814/wosbot` — Git nickname: `fork` (your copy on GitHub) |
-| **Daily-driver branch** | `local/daily-driver` — the branch you will run from day to day |
-| **This folder** | `E:\Desktop\frostguard-daily` — a checkout of that branch |
+| **Daily-driver branch** | `local/daily-driver` — farming bot, in `frostguard-daily` |
+| **Heal-bot branch** | `local/heal-bot` — heal-only work, in this folder |
+| **This folder** | `E:\Desktop\frostguard-heal` — a checkout of the heal-bot branch |
 
-On GitHub: https://github.com/strawhat1814/wosbot/tree/local/daily-driver
+On GitHub: https://github.com/strawhat1814/wosbot/tree/local/heal-bot
 
 What is already on `local/daily-driver` today:
 
@@ -54,10 +55,12 @@ Those get ported later, one feature at a time, as real code on this branch.
 
 | Folder | Role |
 |---|---|
-| `E:\Desktop\frostguard-daily` | **Daily driver** — run and develop here going forward |
+| `E:\Desktop\frostguard-heal` | **Heal bot** — heal-only work. Keep this separate from farming |
+| `E:\Desktop\frostguard-daily` | **Daily driver** — farming bot. Do not mix heal work into it |
 | `E:\Desktop\frostguard-review` | Older worktree; leave it alone for now |
 | `%LOCALAPPDATA%\Frostguard Nightly\` | Installed Nightly app — **do not jar-swap anymore** |
-| `~\.frostguard\workspaces\nightly\default-repaired` | Your real account DB / logs (Nightly uses this) |
+| `~\.frostguard\workspaces\nightly\heal-only` | Heal-only profiles, logs, and settings |
+| `~\.frostguard\workspaces\nightly\default-repaired` | Farming account DB / logs |
 
 ---
 
@@ -66,30 +69,21 @@ Those get ported later, one feature at a time, as real code on this branch.
 Open PowerShell:
 
 ```powershell
-cd E:\Desktop\frostguard-daily
+cd E:\Desktop\frostguard-heal
 ```
 
 ### A) Get other people’s new official features into your branch
 
-Official keeps moving. Your branch should absorb that now and then.
+Official keeps moving. Farming absorbs `origin/main` in `frostguard-daily`.
+This heal folder should then merge `local/daily-driver` when you want those
+fixes here too. Ask before merging farming heal commits back the other way.
 
-**Use the full checkbox list:** [`CHECKLIST-AFTER-OFFICIAL-UPDATE.md`](CHECKLIST-AFTER-OFFICIAL-UPDATE.md)
-
-Short version:
+Short version after farming is already updated:
 
 ```powershell
-# 1. Download latest official main (does not change your files yet)
-git fetch origin main
-
-# 2. Put those commits into your daily-driver branch
-git merge origin/main
-
-# 3. Check what changed (see checklist sections B–D)
-git log --oneline HEAD@{1}..HEAD
-git diff --stat HEAD@{1}..HEAD
-
-# 4. Save the updated branch up to YOUR fork on GitHub (only if checks look good)
-git push fork local/daily-driver
+git fetch origin
+git merge local/daily-driver
+git push fork local/heal-bot
 ```
 
 If Git says there is a **conflict**, stop and ask for help. Do not panic —
@@ -98,18 +92,18 @@ it only means the same file changed in two places and a human must choose.
 ### B) After you make your own changes (later)
 
 ```powershell
-cd E:\Desktop\frostguard-daily
+cd E:\Desktop\frostguard-heal
 git status
 git add -A
 git commit -s -m "type(scope): short summary of why"
-git push fork local/daily-driver
+git push fork local/heal-bot
 ```
 
 `-s` adds a Signed-off-by line (project rule).
 
 ### C) Check that GitHub has what you expect
 
-Browser: https://github.com/strawhat1814/wosbot/tree/local/daily-driver
+Browser: https://github.com/strawhat1814/wosbot/tree/local/heal-bot
 
 Or:
 
@@ -118,33 +112,23 @@ git log -5 --oneline
 git status
 ```
 
-You want: `local/daily-driver` tracking `fork/local/daily-driver`, and
-`git status` saying your branch is up to date with the remote after a push.
+You want: `local/heal-bot`, and `git status` saying your branch is up to
+date with the remote after a push.
 
 ---
 
-## 5. How you RUN Frostguard from the fork (not from Nightly jars)
+## 5. How you RUN the heal bot from this folder
 
-**Important:** only one Frostguard should use `default-repaired` at a time.
-Quit Nightly (and Watcher) before starting the fork.
+**Important:** close the farming Frostguard first. The two apps share
+emulators.
 
-### Overnight / real accounts
+1. Quit the farming Frostguard and Nightly.
+2. Double-click Desktop: **`Start Frostguard HEAL FROM FORK.cmd`**
+3. Or run `Launch-Frostguard-Heal-Fork.cmd` in this folder.
 
-1. Quit Frostguard Nightly completely.
-2. Double-click Desktop: **`Start Frostguard FROM FORK.cmd`**
-3. Or:
-
-```powershell
-cd E:\Desktop\frostguard-daily
-.\mvnw.cmd javafx:run `
-  "-Dfrostguard.run.workspace=C:\Users\tacki\.frostguard\workspaces\nightly\default-repaired" `
-  "-Dfrostguard.run.channel=nightly"
-```
-
-Window title must show **`default-repaired`**. Same accounts/settings as the
-repaired Nightly shortcut — code comes from **this folder’s source**.
-
-(`FROSTGUARD_WORKSPACE` alone is not enough with `javafx:run`.)
+Window title must show **`heal-only`**. Code comes from **this folder**.
+Farming overnight still uses `E:\Desktop\frostguard-daily` and
+**`Start Frostguard FROM FORK.cmd`**.
 
 ---
 
@@ -176,7 +160,7 @@ After-official merge steps:
 In order, slowly:
 
 1. You read this file and ask about anything confusing.
-2. Quit Nightly, run Desktop **`Start Frostguard FROM FORK.cmd`**, confirm title is `default-repaired`.
+2. Close farming Frostguard, run Desktop **`Start Frostguard HEAL FROM FORK.cmd`**, confirm title is `heal-only`.
 3. Port remaining features if any; keep `PROJECT-STATUS.md` current.
 4. Retire jar-swap patching / Nightly.exe for overnight.
 
@@ -185,7 +169,8 @@ In order, slowly:
 ## 9. Safety rules
 
 - Do **not** delete or “fix” the Nightly install while learning.
-- Do **not** run two bots against `default-repaired` at once.
+- Do **not** run farming Frostguard and the heal bot at the same time.
+- Do **not** do farming work in this folder.
 - Do **not** `git push origin ...` unless you intentionally open/update a PR to official.
   Day-to-day pushes go to **`fork`**.
 - Prefer small commits and one feature at a time.
@@ -195,7 +180,7 @@ In order, slowly:
 ## 10. Quick “am I on the right branch?” check
 
 ```powershell
-cd E:\Desktop\frostguard-daily
+cd E:\Desktop\frostguard-heal
 git branch --show-current
 git remote -v
 git log -3 --oneline
@@ -203,6 +188,5 @@ git log -3 --oneline
 
 Expect:
 
-- current branch: `local/daily-driver`
+- current branch: `local/heal-bot`
 - remotes include `fork` → `strawhat1814/wosbot` and `origin` → `Shederator/wosbot`
-- recent log includes the runapp merge on top of recent official merges

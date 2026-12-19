@@ -44,6 +44,10 @@
 The farming app and the heal-only app share emulators, so only one of them
 should run at a time.
 
+Heal-bot source lives in `E:\Desktop\frostguard-heal` on `local/heal-bot`.
+Farming source stays in `E:\Desktop\frostguard-daily`. Do not mix those two
+folders.
+
 The cancel-confirm dialog was not captured on a live frame. Confirm is tapped
 only when the healing label remains and the dialog text contains Confirm.
 
