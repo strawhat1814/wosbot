@@ -107,6 +107,13 @@ public class HealInjuredRoutine extends DelayedTask {
             .withArea(SPEEDUP_AREA)
             .build();
 
+    private static final SearchConfig SPEEDUP_BURST_SEARCH = SearchConfig.builder()
+            .withMaxAttempts(1)
+            .withDelay(0L)
+            .withThreshold(85)
+            .withArea(SPEEDUP_AREA)
+            .build();
+
     public HealInjuredRoutine(AccountDescriptor profile, TpDailyTaskEnum tpDailyTask) {
         super(profile, tpDailyTask);
     }
@@ -268,7 +275,7 @@ public class HealInjuredRoutine extends DelayedTask {
             tapInside(SPEEDUP_CLOSE_AREA);
             sleepTask(AFTER_CANCEL_MS);
         }
-        if (speedupVisible() || !windowOpen()) {
+        if (speedupVisible() || !waitForWindow()) {
             logWarning("Heal Injured speedup window did not return to the heal dialog; "
                     + diagnosticSnapshot("speedup-close"));
             scheduleRetry("speedup window did not close");
@@ -309,7 +316,10 @@ public class HealInjuredRoutine extends DelayedTask {
             return false;
         }
         interruptTapLock();
-        if (!windowOpen()) {
+        if (!waitForWindow()) {
+            logWarning("Heal Injured dialog did not return after cancel; "
+                    + diagnosticSnapshot("cancel-dialog"));
+            scheduleRetry("dialog missing after cancel");
             return false;
         }
         if (!reduceSelectedCounts(remaining)) {
@@ -336,7 +346,7 @@ public class HealInjuredRoutine extends DelayedTask {
         logInfo("Heal Injured rapid tapping locked Heal/Help at "
                 + locked.getX() + "," + locked.getY());
         for (int tap = 0; tap < RAPID_BURST; tap++) {
-            if (speedupVisible()) {
+            if (speedupVisibleDuringBurst()) {
                 logInfo("Heal Injured speedup opened during rapid taps — stopping the burst");
                 return true;
             }
@@ -360,9 +370,12 @@ public class HealInjuredRoutine extends DelayedTask {
     }
 
     private boolean cancelTimedHeal() {
-        ImageSearchResultData minus = templateSearchHelper.locatePattern(
-                TemplatesEnum.HEAL_INJURED_CANCEL, CANCEL_SEARCH);
-        if (minus == null || !minus.isFound()) {
+        ImageSearchResultData minus = locateCancelMinus();
+        if (minus == null) {
+            sleepTask(SETTLE_MS);
+            minus = locateCancelMinus();
+        }
+        if (minus == null) {
             logWarning("Heal Injured red minus was not found");
             return false;
         }
@@ -529,10 +542,35 @@ public class HealInjuredRoutine extends DelayedTask {
         return title != null && title.isFound();
     }
 
+    private boolean waitForWindow() {
+        for (int attempt = 1; attempt <= 6; attempt++) {
+            if (windowOpen()) {
+                return true;
+            }
+            if (speedupVisible()) {
+                return false;
+            }
+            sleepTask(400L);
+        }
+        return windowOpen();
+    }
+
     private boolean speedupVisible() {
         ImageSearchResultData speedup = templateSearchHelper.locatePattern(
                 TemplatesEnum.HEAL_INJURED_SPEEDUP, SPEEDUP_SEARCH);
         return speedup != null && speedup.isFound();
+    }
+
+    private boolean speedupVisibleDuringBurst() {
+        ImageSearchResultData speedup = templateSearchHelper.locatePattern(
+                TemplatesEnum.HEAL_INJURED_SPEEDUP, SPEEDUP_BURST_SEARCH);
+        return speedup != null && speedup.isFound();
+    }
+
+    private ImageSearchResultData locateCancelMinus() {
+        ImageSearchResultData minus = templateSearchHelper.locatePattern(
+                TemplatesEnum.HEAL_INJURED_CANCEL, CANCEL_SEARCH);
+        return minus != null && minus.isFound() ? minus : null;
     }
 
     private boolean healingVisible() {

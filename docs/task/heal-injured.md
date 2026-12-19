@@ -29,7 +29,9 @@
 11. After alliance Help is used up, the same right button can become **Speedup**.
     A locked tap then opens **Troop Healing Speedup**. Rapid taps stop as soon as
     that window is visible. The routine closes it with the X, never taps Finish,
-    Use, or Quick Use, then cancels the heal and reduces troops.
+    Use, or Quick Use, then cancels the heal and reduces troops. After cancel, a
+    "Troop(s) healed" toast can hide the Heal Injured title for a moment; the
+    routine waits for the title before reducing counts.
 12. **Finish** is never tapped.
 13. Initialize leaves an already open Heal Injured dialog or Troop Healing
     Speedup window in place. Shared-login handshake still runs when that dialog
