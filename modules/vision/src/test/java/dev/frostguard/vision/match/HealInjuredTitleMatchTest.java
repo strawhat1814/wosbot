@@ -24,6 +24,8 @@ class HealInjuredTitleMatchTest {
     private static final PointData TITLE_BR = new PointData(540, 310);
     private static final PointData CANCEL_TL = new PointData(540, 720);
     private static final PointData CANCEL_BR = new PointData(640, 810);
+    private static final PointData BUTTON_TL = new PointData(490, 800);
+    private static final PointData BUTTON_BR = new PointData(685, 905);
 
     @BeforeAll
     static void loadNative() throws Exception {
@@ -44,12 +46,44 @@ class HealInjuredTitleMatchTest {
     }
 
     @Test
+    void matchesHealButtonOnIdleDialogAndHelpOnHealingDialog() throws Exception {
+        RawImageData idle = loadFrame("infirmary/heal-injured-idle.png");
+        ImageSearchResultData heal = OpenCvPatternLocator.locatePattern(
+                idle, TemplatesEnum.HEAL_INJURED_HEAL_BUTTON.getTemplate(),
+                BUTTON_TL, BUTTON_BR, THRESHOLD);
+        ImageSearchResultData idleHelp = OpenCvPatternLocator.locatePattern(
+                idle, TemplatesEnum.HEAL_INJURED_HELP_BUTTON.getTemplate(),
+                BUTTON_TL, BUTTON_BR, THRESHOLD);
+        assertTrue(heal.isFound(), "Idle Heal button should match, score=" + heal.getMatchScore());
+        assertFalse(idleHelp.isFound(), "Idle dialog must not match Help, score=" + idleHelp.getMatchScore());
+
+        RawImageData healing = loadFrame("infirmary/heal-injured-healing.png");
+        ImageSearchResultData help = OpenCvPatternLocator.locatePattern(
+                healing, TemplatesEnum.HEAL_INJURED_HELP_BUTTON.getTemplate(),
+                BUTTON_TL, BUTTON_BR, THRESHOLD);
+        ImageSearchResultData healingHeal = OpenCvPatternLocator.locatePattern(
+                healing, TemplatesEnum.HEAL_INJURED_HEAL_BUTTON.getTemplate(),
+                BUTTON_TL, BUTTON_BR, THRESHOLD);
+        assertTrue(help.isFound(), "Healing Help button should match, score=" + help.getMatchScore());
+        assertFalse(healingHeal.isFound(),
+                "Healing dialog must not match Heal, score=" + healingHeal.getMatchScore());
+    }
+
+    @Test
     void rejectsBlankFrameWithoutHealDialog() throws Exception {
         RawImageData frame = loadFrame("infirmary/blank.png");
         ImageSearchResultData title = OpenCvPatternLocator.locatePattern(
                 frame, TemplatesEnum.HEAL_INJURED_TITLE.getTemplate(),
                 TITLE_TL, TITLE_BR, THRESHOLD);
+        ImageSearchResultData heal = OpenCvPatternLocator.locatePattern(
+                frame, TemplatesEnum.HEAL_INJURED_HEAL_BUTTON.getTemplate(),
+                BUTTON_TL, BUTTON_BR, THRESHOLD);
+        ImageSearchResultData help = OpenCvPatternLocator.locatePattern(
+                frame, TemplatesEnum.HEAL_INJURED_HELP_BUTTON.getTemplate(),
+                BUTTON_TL, BUTTON_BR, THRESHOLD);
         assertFalse(title.isFound(), "Blank frame must not match Heal Injured, score=" + title.getMatchScore());
+        assertFalse(heal.isFound(), "Blank frame must not match Heal, score=" + heal.getMatchScore());
+        assertFalse(help.isFound(), "Blank frame must not match Help, score=" + help.getMatchScore());
     }
 
     private static RawImageData loadFrame(String resource) throws Exception {

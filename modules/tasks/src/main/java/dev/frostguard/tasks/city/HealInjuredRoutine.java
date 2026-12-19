@@ -13,7 +13,9 @@ import dev.frostguard.api.domain.AccountDescriptor;
 import dev.frostguard.api.domain.AreaData;
 import dev.frostguard.api.domain.ImageSearchResultData;
 import dev.frostguard.api.domain.PointData;
+import dev.frostguard.api.runtime.HealInjuredTapLock;
 import dev.frostguard.engine.helper.TemplateSearchHelper.SearchConfig;
+import dev.frostguard.engine.input.TapJitterPolicy;
 import dev.frostguard.engine.nav.CommonOCRSettings;
 import dev.frostguard.engine.schedule.DelayedTask;
 import dev.frostguard.engine.schedule.LaunchPoint;
@@ -22,6 +24,8 @@ import dev.frostguard.vision.convert.GameTimeUtils;
 
 /**
  * Heals while the Heal Injured dialog stays open.
+ * Heal and Help share the right dialog button. One interior tap is locked
+ * and repeated until the dialog closes or the bot stops.
  * A timed heal is cancelled with the red minus. Selected counts are reduced
  * from the observed seconds per troop so the next heal fits the instant window.
  * Finish is never tapped.
@@ -30,8 +34,10 @@ public class HealInjuredRoutine extends DelayedTask {
 
     static final int POLL_MINUTES = 1;
     static final int INSTANT_SECONDS = 5;
-    static final int MAX_ROUNDS = 24;
+    static final int MAX_ROUNDS = 48;
     static final int MAX_SCROLLS = 3;
+    static final int RAPID_BURST = 8;
+    static final int RAPID_DELAY_MS = 90;
     static final String RETRY_FALLBACK =
             "fallback retry; outcome is a fallback, not a completed heal";
 
@@ -43,11 +49,14 @@ public class HealInjuredRoutine extends DelayedTask {
     private static final AreaData HEALING_AREA = AreaData.of(100, 730, 250, 800);
     private static final AreaData CANCEL_AREA = AreaData.of(540, 720, 640, 810);
     private static final AreaData TIMER_AREA = AreaData.of(390, 746, 548, 782);
-    private static final AreaData BUTTON_AREA = AreaData.of(70, 800, 660, 900);
+    /**
+     * Right Heal/Help button on the idle 720x1280 dialog. Help occupies the
+     * same control while a heal is running, so the locked tap stays inside it.
+     */
+    static final AreaData HEAL_HELP_BUTTON_AREA = AreaData.of(502, 812, 672, 890);
+    private static final AreaData HEAL_HELP_SEARCH_AREA = AreaData.of(490, 800, 685, 905);
     private static final AreaData CONFIRM_TEXT_AREA = AreaData.of(120, 400, 600, 780);
     private static final AreaData CONFIRM_TAP_AREA = AreaData.of(250, 680, 470, 770);
-    /** Idle Heal shares the lower dialog band. Tapped only when Finish is absent. */
-    private static final AreaData HEAL_TAP_AREA = AreaData.of(250, 815, 470, 880);
 
     private static final int COUNT_LEFT = 522;
     private static final int COUNT_RIGHT = 608;
@@ -80,6 +89,13 @@ public class HealInjuredRoutine extends DelayedTask {
             .withArea(CANCEL_AREA)
             .build();
 
+    private static final SearchConfig HEAL_HELP_SEARCH = SearchConfig.builder()
+            .withMaxAttempts(2)
+            .withDelay(80L)
+            .withThreshold(85)
+            .withArea(HEAL_HELP_SEARCH_AREA)
+            .build();
+
     public HealInjuredRoutine(AccountDescriptor profile, TpDailyTaskEnum tpDailyTask) {
         super(profile, tpDailyTask);
     }
@@ -97,6 +113,7 @@ public class HealInjuredRoutine extends DelayedTask {
             return;
         }
         if (!windowOpen()) {
+            clearTapLock();
             scheduleClosedWindowCheck();
             return;
         }
@@ -106,17 +123,26 @@ public class HealInjuredRoutine extends DelayedTask {
         try {
             for (int round = 1; round <= MAX_ROUNDS; round++) {
                 if (!windowOpen()) {
+                    clearTapLock();
                     logInfo("Heal Injured closed — stopping");
                     return;
                 }
                 if (healingVisible()) {
+                    if (!tapLockedHealHelp(round)) {
+                        retryScheduled = windowOpen();
+                        return;
+                    }
+                    if (!windowOpen()) {
+                        clearTapLock();
+                        return;
+                    }
                     if (!handleActiveHeal(round)) {
                         retryScheduled = windowOpen();
                         return;
                     }
                     continue;
                 }
-                if (!startHealIfReady(round)) {
+                if (!tapLockedHealHelp(round)) {
                     retryScheduled = windowOpen();
                     return;
                 }
@@ -124,6 +150,9 @@ public class HealInjuredRoutine extends DelayedTask {
             logWarning("Heal Injured still open after " + MAX_ROUNDS
                     + " rounds; " + diagnosticSnapshot("round-limit"));
         } finally {
+            if (!windowOpen()) {
+                clearTapLock();
+            }
             if (enabled() && !retryScheduled) {
                 scheduleNextCheck("dialog watch");
             }
@@ -188,6 +217,27 @@ public class HealInjuredRoutine extends DelayedTask {
         return now.plusMinutes(POLL_MINUTES);
     }
 
+    static boolean insideHealHelpButton(PointData point) {
+        if (point == null) {
+            return false;
+        }
+        return point.getX() >= HEAL_HELP_BUTTON_AREA.topLeft().getX()
+                && point.getX() <= HEAL_HELP_BUTTON_AREA.bottomRight().getX()
+                && point.getY() >= HEAL_HELP_BUTTON_AREA.topLeft().getY()
+                && point.getY() <= HEAL_HELP_BUTTON_AREA.bottomRight().getY();
+    }
+
+    static AreaData buttonTapArea(ImageSearchResultData match) {
+        if (match == null || match.getPoint() == null) {
+            return HEAL_HELP_BUTTON_AREA;
+        }
+        int cx = match.getPoint().getX();
+        int cy = match.getPoint().getY();
+        // Heal/Help label sits in the upper half of the measured right button.
+        AreaData around = AreaData.of(cx - 78, cy - 24, cx + 92, cy + 56);
+        return intersect(around, HEAL_HELP_BUTTON_AREA);
+    }
+
     private boolean handleActiveHeal(int round) {
         Duration remaining = readHealTimer();
         if (remaining == null) {
@@ -199,7 +249,6 @@ public class HealInjuredRoutine extends DelayedTask {
         if (!timerRequiresCancel(remaining)) {
             logInfo("Heal Injured timer " + remaining.getSeconds()
                     + "s is within the instant window — waiting");
-            sleepTask(SETTLE_MS);
             return true;
         }
         logInfo("Heal Injured timer " + formatTimer(remaining)
@@ -210,6 +259,7 @@ public class HealInjuredRoutine extends DelayedTask {
             scheduleRetry("cancel did not clear the healing timer");
             return false;
         }
+        interruptTapLock();
         if (!windowOpen()) {
             return false;
         }
@@ -220,29 +270,38 @@ public class HealInjuredRoutine extends DelayedTask {
         return true;
     }
 
-    private boolean startHealIfReady(int round) {
-        String buttons = readButtons();
-        if (buttons == null) {
-            logWarning("Heal Injured buttons unreadable on round " + round + "; "
-                    + diagnosticSnapshot("buttons-unreadable"));
-            sleepTask(SETTLE_MS);
-            return windowOpen();
+    private boolean tapLockedHealHelp(int round) {
+        PointData locked = HealInjuredTapLock.current(profile.getId());
+        if (locked == null) {
+            ImageSearchResultData button = locateHealOrHelp();
+            if (button == null) {
+                logInfo("Heal Injured has no Heal or Help button on round " + round + " — waiting");
+                sleepTask(SETTLE_MS);
+                return windowOpen();
+            }
+            locked = TapJitterPolicy.sampleInside(buttonTapArea(button));
+            HealInjuredTapLock.remember(profile.getId(), locked);
+            logInfo("Heal Injured locked Heal/Help tap at "
+                    + locked.getX() + "," + locked.getY());
         }
-        String normalized = buttons.toLowerCase(Locale.ROOT);
-        if (normalized.contains("finish")) {
-            logInfo("Heal Injured Finish is visible — waiting for Heal, not spending gems");
-            sleepTask(SETTLE_MS);
-            return true;
-        }
-        if (!normalized.contains("heal")) {
-            logInfo("Heal Injured has no Heal button on round " + round + " — waiting");
-            sleepTask(SETTLE_MS);
-            return true;
-        }
-        logInfo("Heal Injured tapping Heal");
-        tapInside(HEAL_TAP_AREA);
-        sleepTask(SETTLE_MS);
+        logInfo("Heal Injured rapid tapping locked Heal/Help at "
+                + locked.getX() + "," + locked.getY());
+        tapNear(locked, 0, RAPID_BURST, RAPID_DELAY_MS);
         return true;
+    }
+
+    private ImageSearchResultData locateHealOrHelp() {
+        ImageSearchResultData heal = templateSearchHelper.locatePattern(
+                TemplatesEnum.HEAL_INJURED_HEAL_BUTTON, HEAL_HELP_SEARCH);
+        if (heal != null && heal.isFound()) {
+            return heal;
+        }
+        ImageSearchResultData help = templateSearchHelper.locatePattern(
+                TemplatesEnum.HEAL_INJURED_HELP_BUTTON, HEAL_HELP_SEARCH);
+        if (help != null && help.isFound()) {
+            return help;
+        }
+        return null;
     }
 
     private boolean cancelTimedHeal() {
@@ -394,6 +453,17 @@ public class HealInjuredRoutine extends DelayedTask {
         return AreaData.of(COUNT_LEFT, top, COUNT_RIGHT, top + (COUNT_BOTTOM - COUNT_TOP));
     }
 
+    private static AreaData intersect(AreaData first, AreaData second) {
+        int left = Math.max(first.topLeft().getX(), second.topLeft().getX());
+        int top = Math.max(first.topLeft().getY(), second.topLeft().getY());
+        int right = Math.min(first.bottomRight().getX(), second.bottomRight().getX());
+        int bottom = Math.min(first.bottomRight().getY(), second.bottomRight().getY());
+        if (left >= right || top >= bottom) {
+            return second;
+        }
+        return AreaData.of(left, top, right, bottom);
+    }
+
     private boolean windowOpen() {
         ImageSearchResultData title = templateSearchHelper.locatePattern(
                 TemplatesEnum.HEAL_INJURED_TITLE, TITLE_SEARCH);
@@ -417,17 +487,6 @@ public class HealInjuredRoutine extends DelayedTask {
                 GameTimeUtils::parseDuration);
     }
 
-    private String readButtons() {
-        return stringHelper.attemptRecognition(
-                BUTTON_AREA.topLeft(),
-                BUTTON_AREA.bottomRight(),
-                3,
-                150L,
-                CommonOCRSettings.HEAL_INJURED_BUTTON_SETTINGS,
-                text -> text != null && !text.isBlank(),
-                text -> text);
-    }
-
     private String readConfirmText() {
         return stringHelper.attemptRecognition(
                 CONFIRM_TEXT_AREA.topLeft(),
@@ -443,6 +502,15 @@ public class HealInjuredRoutine extends DelayedTask {
         return dev.frostguard.api.runtime.HealOnlyMode.enabled()
                 && Boolean.TRUE.equals(
                 profile.getConfig(ConfigurationKeyEnum.HEAL_INJURED_BOOL, Boolean.class));
+    }
+
+    private void clearTapLock() {
+        HealInjuredTapLock.clear(profile.getId());
+    }
+
+    private void interruptTapLock() {
+        HealInjuredTapLock.clear(profile.getId());
+        logInfo("Heal Injured interrupted — next Heal/Help tap will use a new point");
     }
 
     private void scheduleClosedWindowCheck() {

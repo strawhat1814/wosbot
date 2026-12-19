@@ -20,4 +20,14 @@ class TemplatesEnumTest {
                 TemplatesEnum.ALLIANCE_WAR_TITLE.resourcePath());
     }
 
+    @Test
+    void mapsHealAndHelpButtonsToShippedAssetNames() {
+        assertEquals(
+                "/templates/infirmary/healInjuredHealButton.png",
+                TemplatesEnum.HEAL_INJURED_HEAL_BUTTON.resourcePath());
+        assertEquals(
+                "/templates/infirmary/healInjuredHelpButton.png",
+                TemplatesEnum.HEAL_INJURED_HELP_BUTTON.resourcePath());
+    }
+
 }

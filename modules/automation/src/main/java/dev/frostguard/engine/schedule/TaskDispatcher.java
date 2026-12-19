@@ -10,6 +10,7 @@ import dev.frostguard.engine.listener.StaminaChangeListener;
 import dev.frostguard.engine.schedule.preempt.PreemptionListener;
 import dev.frostguard.engine.schedule.preempt.PreemptionRule;
 import dev.frostguard.engine.service.*;
+import dev.frostguard.api.runtime.HealInjuredTapLock;
 import dev.frostguard.engine.sharedlogin.SharedLoginAssistedBarrier;
 import dev.frostguard.engine.sharedlogin.SharedLoginHandshakeCoordinator;
 import org.slf4j.Logger;
@@ -194,6 +195,7 @@ public class TaskDispatcher implements PreemptionListener, StaminaChangeListener
 
         StaminaService.getServices().removeStaminaChangeListener(this);
         GlobalMonitorService.getInstance().shutdown();
+        HealInjuredTapLock.clearAll();
 
         queues.forEach(entry -> entry.getValue().requestStop());
 
