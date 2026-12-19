@@ -54,7 +54,8 @@ Those get ported later, one feature at a time, as real code on this branch.
 
 | Folder | Role |
 |---|---|
-| `E:\Desktop\frostguard-daily` | **Daily driver** — run and develop here going forward |
+| `E:\Desktop\frostguard-daily` | **Daily driver** — farming bot. Run and develop here |
+| `E:\Desktop\frostguard-heal` | **Heal bot** — heal-only work. Keep this separate from farming |
 | `E:\Desktop\frostguard-review` | Older worktree; leave it alone for now |
 | `%LOCALAPPDATA%\Frostguard Nightly\` | Installed Nightly app — **do not jar-swap anymore** |
 | `~\.frostguard\workspaces\nightly\default-repaired` | Your real account DB / logs (Nightly uses this) |
@@ -132,6 +133,8 @@ Quit Nightly (and Watcher) before starting the fork.
 
 1. Quit Frostguard Nightly completely.
 2. Double-click Desktop: **`Start Frostguard FROM FORK.cmd`**
+   Heal-only uses Desktop: **`Start Frostguard HEAL FROM FORK.cmd`**
+   (`E:\Desktop\frostguard-heal`). Close one before starting the other.
 3. Or:
 
 ```powershell
