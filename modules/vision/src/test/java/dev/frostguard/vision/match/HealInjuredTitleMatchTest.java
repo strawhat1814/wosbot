@@ -26,6 +26,10 @@ class HealInjuredTitleMatchTest {
     private static final PointData CANCEL_BR = new PointData(640, 810);
     private static final PointData BUTTON_TL = new PointData(490, 800);
     private static final PointData BUTTON_BR = new PointData(685, 905);
+    private static final PointData HEALING_TL = new PointData(100, 730);
+    private static final PointData HEALING_BR = new PointData(280, 810);
+    private static final PointData SPEEDUP_TL = new PointData(60, 200);
+    private static final PointData SPEEDUP_BR = new PointData(520, 360);
 
     @BeforeAll
     static void loadNative() throws Exception {
@@ -84,6 +88,57 @@ class HealInjuredTitleMatchTest {
         assertFalse(title.isFound(), "Blank frame must not match Heal Injured, score=" + title.getMatchScore());
         assertFalse(heal.isFound(), "Blank frame must not match Heal, score=" + heal.getMatchScore());
         assertFalse(help.isFound(), "Blank frame must not match Help, score=" + help.getMatchScore());
+        ImageSearchResultData speedup = OpenCvPatternLocator.locatePattern(
+                frame, TemplatesEnum.HEAL_INJURED_SPEEDUP.getTemplate(),
+                SPEEDUP_TL, SPEEDUP_BR, THRESHOLD);
+        assertFalse(speedup.isFound(),
+                "Blank frame must not match Troop Healing Speedup, score=" + speedup.getMatchScore());
+    }
+
+    @Test
+    void matchesLiveHealingLabelAndRejectsIdleDialog() throws Exception {
+        RawImageData live = loadFrame("infirmary/heal-injured-healing-live.png");
+        ImageSearchResultData healing = OpenCvPatternLocator.locatePattern(
+                live, TemplatesEnum.HEAL_INJURED_HEALING.getTemplate(),
+                HEALING_TL, HEALING_BR, 80);
+        assertTrue(healing.isFound(),
+                "Live Healing label should match, score=" + healing.getMatchScore());
+
+        RawImageData idle = loadFrame("infirmary/heal-injured-idle.png");
+        ImageSearchResultData idleHealing = OpenCvPatternLocator.locatePattern(
+                idle, TemplatesEnum.HEAL_INJURED_HEALING.getTemplate(),
+                HEALING_TL, HEALING_BR, 80);
+        assertFalse(idleHealing.isFound(),
+                "Idle dialog must not match Healing, score=" + idleHealing.getMatchScore());
+    }
+
+    @Test
+    void matchesSpeedupTitleAndRejectsHealInjuredDialog() throws Exception {
+        RawImageData speedupFrame = loadFrame("infirmary/heal-injured-speedup.png");
+        ImageSearchResultData speedup = OpenCvPatternLocator.locatePattern(
+                speedupFrame, TemplatesEnum.HEAL_INJURED_SPEEDUP.getTemplate(),
+                SPEEDUP_TL, SPEEDUP_BR, THRESHOLD);
+        ImageSearchResultData title = OpenCvPatternLocator.locatePattern(
+                speedupFrame, TemplatesEnum.HEAL_INJURED_TITLE.getTemplate(),
+                TITLE_TL, TITLE_BR, THRESHOLD);
+        assertTrue(speedup.isFound(),
+                "Troop Healing Speedup title should match, score=" + speedup.getMatchScore());
+        assertFalse(title.isFound(),
+                "Speedup window must not match Heal Injured title, score=" + title.getMatchScore());
+
+        RawImageData idle = loadFrame("infirmary/heal-injured-idle.png");
+        ImageSearchResultData idleSpeedup = OpenCvPatternLocator.locatePattern(
+                idle, TemplatesEnum.HEAL_INJURED_SPEEDUP.getTemplate(),
+                SPEEDUP_TL, SPEEDUP_BR, THRESHOLD);
+        assertFalse(idleSpeedup.isFound(),
+                "Idle Heal Injured must not match speedup, score=" + idleSpeedup.getMatchScore());
+
+        RawImageData healing = loadFrame("infirmary/heal-injured-healing-live.png");
+        ImageSearchResultData healingSpeedup = OpenCvPatternLocator.locatePattern(
+                healing, TemplatesEnum.HEAL_INJURED_SPEEDUP.getTemplate(),
+                SPEEDUP_TL, SPEEDUP_BR, THRESHOLD);
+        assertFalse(healingSpeedup.isFound(),
+                "Healing dialog must not match speedup, score=" + healingSpeedup.getMatchScore());
     }
 
     private static RawImageData loadFrame(String resource) throws Exception {

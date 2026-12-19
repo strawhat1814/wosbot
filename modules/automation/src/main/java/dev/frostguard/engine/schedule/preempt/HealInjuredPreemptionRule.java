@@ -10,14 +10,17 @@ import dev.frostguard.api.domain.RawImageData;
 import dev.frostguard.engine.emulator.EmulatorController;
 
 /**
- * Starts Heal Injured when that dialog title is already open.
- * The routine stops as soon as the title is gone and does not reopen it.
+ * Starts Heal Injured when that dialog title is already open, or when the
+ * Troop Healing Speedup window is covering it. The routine does not reopen
+ * Heal Injured after the operator closes it.
  */
 public class HealInjuredPreemptionRule implements PreemptionRule {
 
     static final double MATCH_THRESHOLD = 85.0;
     static final PointData TITLE_TL = new PointData(180, 200);
     static final PointData TITLE_BR = new PointData(540, 310);
+    static final PointData SPEEDUP_TL = new PointData(60, 200);
+    static final PointData SPEEDUP_BR = new PointData(520, 360);
 
     static boolean isEnabled(AccountDescriptor profile) {
         return dev.frostguard.api.runtime.HealOnlyMode.enabled()
@@ -36,7 +39,13 @@ public class HealInjuredPreemptionRule implements PreemptionRule {
             ImageSearchResultData match = controller.locatePattern(
                     profile.getEmulatorNumber(), screenshot, TemplatesEnum.HEAL_INJURED_TITLE,
                     TITLE_TL, TITLE_BR, MATCH_THRESHOLD);
-            return match != null && match.isFound();
+            if (match != null && match.isFound()) {
+                return true;
+            }
+            ImageSearchResultData speedup = controller.locatePattern(
+                    profile.getEmulatorNumber(), screenshot, TemplatesEnum.HEAL_INJURED_SPEEDUP,
+                    SPEEDUP_TL, SPEEDUP_BR, MATCH_THRESHOLD);
+            return speedup != null && speedup.isFound();
         } catch (Exception ignored) {
             return false;
         }

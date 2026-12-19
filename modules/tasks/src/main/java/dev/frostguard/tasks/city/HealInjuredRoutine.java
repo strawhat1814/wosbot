@@ -28,7 +28,8 @@ import dev.frostguard.vision.convert.GameTimeUtils;
  * and repeated until the dialog closes or the bot stops.
  * A timed heal is cancelled with the red minus. Selected counts are reduced
  * from the observed seconds per troop so the next heal fits the instant window.
- * Finish is never tapped.
+ * Troop Healing Speedup is closed with the X, then the heal is cancelled and
+ * troops are reduced. Finish, Use, and Quick Use are never tapped.
  */
 public class HealInjuredRoutine extends DelayedTask {
 
@@ -46,7 +47,7 @@ public class HealInjuredRoutine extends DelayedTask {
 
     /** Title measured on a 720x1280 Heal Injured frame. */
     private static final AreaData TITLE_AREA = AreaData.of(180, 200, 540, 310);
-    private static final AreaData HEALING_AREA = AreaData.of(100, 730, 250, 800);
+    private static final AreaData HEALING_AREA = AreaData.of(100, 730, 280, 810);
     private static final AreaData CANCEL_AREA = AreaData.of(540, 720, 640, 810);
     private static final AreaData TIMER_AREA = AreaData.of(390, 746, 548, 782);
     /**
@@ -57,6 +58,9 @@ public class HealInjuredRoutine extends DelayedTask {
     private static final AreaData HEAL_HELP_SEARCH_AREA = AreaData.of(490, 800, 685, 905);
     private static final AreaData CONFIRM_TEXT_AREA = AreaData.of(120, 400, 600, 780);
     private static final AreaData CONFIRM_TAP_AREA = AreaData.of(250, 680, 470, 770);
+    /** Troop Healing Speedup title measured on a live 720x1280 frame. */
+    private static final AreaData SPEEDUP_AREA = AreaData.of(60, 200, 520, 360);
+    private static final AreaData SPEEDUP_CLOSE_AREA = AreaData.of(628, 220, 672, 260);
 
     private static final int COUNT_LEFT = 522;
     private static final int COUNT_RIGHT = 608;
@@ -96,6 +100,13 @@ public class HealInjuredRoutine extends DelayedTask {
             .withArea(HEAL_HELP_SEARCH_AREA)
             .build();
 
+    private static final SearchConfig SPEEDUP_SEARCH = SearchConfig.builder()
+            .withMaxAttempts(2)
+            .withDelay(80L)
+            .withThreshold(85)
+            .withArea(SPEEDUP_AREA)
+            .build();
+
     public HealInjuredRoutine(AccountDescriptor profile, TpDailyTaskEnum tpDailyTask) {
         super(profile, tpDailyTask);
     }
@@ -112,7 +123,7 @@ public class HealInjuredRoutine extends DelayedTask {
             logInfo("Heal Injured disabled — not watching the dialog");
             return;
         }
-        if (!windowOpen()) {
+        if (!sessionOpen()) {
             clearTapLock();
             scheduleClosedWindowCheck();
             return;
@@ -122,35 +133,45 @@ public class HealInjuredRoutine extends DelayedTask {
         boolean retryScheduled = false;
         try {
             for (int round = 1; round <= MAX_ROUNDS; round++) {
+                if (speedupVisible()) {
+                    if (!handleSpeedupWindow(round)) {
+                        retryScheduled = sessionOpen();
+                        return;
+                    }
+                    continue;
+                }
                 if (!windowOpen()) {
                     clearTapLock();
                     logInfo("Heal Injured closed — stopping");
                     return;
                 }
                 if (healingVisible()) {
-                    if (!tapLockedHealHelp(round)) {
-                        retryScheduled = windowOpen();
-                        return;
-                    }
-                    if (!windowOpen()) {
-                        clearTapLock();
-                        return;
-                    }
                     if (!handleActiveHeal(round)) {
-                        retryScheduled = windowOpen();
+                        retryScheduled = sessionOpen();
+                        return;
+                    }
+                    if (speedupVisible() || !windowOpen()) {
+                        continue;
+                    }
+                    Duration remaining = readHealTimer();
+                    if (timerRequiresCancel(remaining)) {
+                        continue;
+                    }
+                    if (!tapLockedHealHelp(round)) {
+                        retryScheduled = sessionOpen();
                         return;
                     }
                     continue;
                 }
                 if (!tapLockedHealHelp(round)) {
-                    retryScheduled = windowOpen();
+                    retryScheduled = sessionOpen();
                     return;
                 }
             }
             logWarning("Heal Injured still open after " + MAX_ROUNDS
                     + " rounds; " + diagnosticSnapshot("round-limit"));
         } finally {
-            if (!windowOpen()) {
+            if (!sessionOpen()) {
                 clearTapLock();
             }
             if (enabled() && !retryScheduled) {
@@ -238,6 +259,30 @@ public class HealInjuredRoutine extends DelayedTask {
         return intersect(around, HEAL_HELP_BUTTON_AREA);
     }
 
+    private boolean handleSpeedupWindow(int round) {
+        logInfo("Heal Injured speedup window on round " + round
+                + " — close it, cancel, and reduce troops");
+        tapInside(SPEEDUP_CLOSE_AREA);
+        sleepTask(AFTER_CANCEL_MS);
+        if (speedupVisible()) {
+            tapInside(SPEEDUP_CLOSE_AREA);
+            sleepTask(AFTER_CANCEL_MS);
+        }
+        if (speedupVisible() || !windowOpen()) {
+            logWarning("Heal Injured speedup window did not return to the heal dialog; "
+                    + diagnosticSnapshot("speedup-close"));
+            scheduleRetry("speedup window did not close");
+            return false;
+        }
+        Duration remaining = readHealTimer();
+        if (remaining == null) {
+            logWarning("Heal Injured speedup closed but the heal timer was unreadable; "
+                    + "cancelling anyway. " + diagnosticSnapshot("speedup-timer"));
+            remaining = Duration.ofSeconds(INSTANT_SECONDS + 1);
+        }
+        return cancelAndReduce(remaining);
+    }
+
     private boolean handleActiveHeal(int round) {
         Duration remaining = readHealTimer();
         if (remaining == null) {
@@ -253,6 +298,10 @@ public class HealInjuredRoutine extends DelayedTask {
         }
         logInfo("Heal Injured timer " + formatTimer(remaining)
                 + " is not instant — cancel, reduce, and heal again");
+        return cancelAndReduce(remaining);
+    }
+
+    private boolean cancelAndReduce(Duration remaining) {
         if (!cancelTimedHeal()) {
             logWarning("Heal Injured cancel did not clear the timer; "
                     + diagnosticSnapshot("cancel-failed"));
@@ -286,7 +335,13 @@ public class HealInjuredRoutine extends DelayedTask {
         }
         logInfo("Heal Injured rapid tapping locked Heal/Help at "
                 + locked.getX() + "," + locked.getY());
-        tapNear(locked, 0, RAPID_BURST, RAPID_DELAY_MS);
+        for (int tap = 0; tap < RAPID_BURST; tap++) {
+            if (speedupVisible()) {
+                logInfo("Heal Injured speedup opened during rapid taps — stopping the burst");
+                return true;
+            }
+            tapNear(locked, 0, 1, RAPID_DELAY_MS);
+        }
         return true;
     }
 
@@ -464,10 +519,20 @@ public class HealInjuredRoutine extends DelayedTask {
         return AreaData.of(left, top, right, bottom);
     }
 
+    private boolean sessionOpen() {
+        return windowOpen() || speedupVisible();
+    }
+
     private boolean windowOpen() {
         ImageSearchResultData title = templateSearchHelper.locatePattern(
                 TemplatesEnum.HEAL_INJURED_TITLE, TITLE_SEARCH);
         return title != null && title.isFound();
+    }
+
+    private boolean speedupVisible() {
+        ImageSearchResultData speedup = templateSearchHelper.locatePattern(
+                TemplatesEnum.HEAL_INJURED_SPEEDUP, SPEEDUP_SEARCH);
+        return speedup != null && speedup.isFound();
     }
 
     private boolean healingVisible() {

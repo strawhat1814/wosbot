@@ -28,6 +28,9 @@ class TemplatesEnumTest {
         assertEquals(
                 "/templates/infirmary/healInjuredHelpButton.png",
                 TemplatesEnum.HEAL_INJURED_HELP_BUTTON.resourcePath());
+        assertEquals(
+                "/templates/infirmary/healSpeedupTitle.png",
+                TemplatesEnum.HEAL_INJURED_SPEEDUP.resourcePath());
     }
 
 }

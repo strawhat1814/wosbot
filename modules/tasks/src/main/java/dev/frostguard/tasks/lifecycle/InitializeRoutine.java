@@ -933,7 +933,16 @@ public class InitializeRoutine extends DelayedTask {
 					new PointData(180, 200),
 					new PointData(540, 310),
 					85);
-			return title != null && title.isFound();
+			if (title != null && title.isFound()) {
+				return true;
+			}
+			ImageSearchResultData speedup = emuManager.locatePattern(
+					EMULATOR_NUMBER,
+					TemplatesEnum.HEAL_INJURED_SPEEDUP,
+					new PointData(60, 200),
+					new PointData(520, 360),
+					85);
+			return speedup != null && speedup.isFound();
 		} catch (Exception ignored) {
 			return false;
 		}

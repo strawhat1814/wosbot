@@ -8,8 +8,9 @@
    when those profiles are paired. Other task pages stay hidden.
 3. Heal-only inherits the farming workspace emulator, MuMu path, slot limit, and
    launch delay so it does not fall back to LDPlayer.
-4. Heal Injured runs only while the **Heal Injured** title is open.
-5. Closing the dialog stops the routine. The routine does not reopen the dialog.
+4. Heal Injured runs while the **Heal Injured** title is open, or while the
+   **Troop Healing Speedup** window is covering that dialog.
+5. Closing Heal Injured stops the routine. The routine does not reopen the dialog.
 6. The idle **Heal** label and the healing **Help** label occupy the same right
    dialog button. OCR of that band failed on a live idle frame (`Ea` / `EE`),
    so both labels are identified by template.
@@ -21,13 +22,19 @@
    interrupts the heal and the next lock uses a new point inside the button.
 9. If healing is already running and the timer is longer than 5 seconds, tap the
    round red minus, compute seconds per selected troop from that timer, keep only
-   enough troops for a heal of about 5 seconds, and tap Heal.
+   enough troops for a heal of about 5 seconds, and tap Heal. Help is not tapped
+   first on that long timer.
 10. A timer of 5 seconds or less is treated as instant and is left running while
     Help is tapped.
-11. **Finish** is never tapped.
-12. Initialize leaves an already open Heal Injured dialog in place. Shared-login
-    handshake still runs when that dialog is closed. While the dialog stays open,
-    handshake is deferred so Initialize does not tap or Back out of Heal Injured.
+11. After alliance Help is used up, the same right button can become **Speedup**.
+    A locked tap then opens **Troop Healing Speedup**. Rapid taps stop as soon as
+    that window is visible. The routine closes it with the X, never taps Finish,
+    Use, or Quick Use, then cancels the heal and reduces troops.
+12. **Finish** is never tapped.
+13. Initialize leaves an already open Heal Injured dialog or Troop Healing
+    Speedup window in place. Shared-login handshake still runs when that dialog
+    is closed. While the dialog stays open, handshake is deferred so Initialize
+    does not tap or Back out of Heal Injured.
 
 The farming app and the heal-only app share emulators, so only one of them
 should run at a time.
@@ -44,3 +51,4 @@ only when the healing label remains and the dialog text contains Confirm.
 | `HEAL_INJURED_CANCEL` | `healCancelMinus.png` | Red minus on the healing bar |
 | `HEAL_INJURED_HEAL_BUTTON` | `healInjuredHealButton.png` | Idle Heal label |
 | `HEAL_INJURED_HELP_BUTTON` | `healInjuredHelpButton.png` | Healing Help label |
+| `HEAL_INJURED_SPEEDUP` | `healSpeedupTitle.png` | Troop Healing Speedup title |
