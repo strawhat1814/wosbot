@@ -24,12 +24,18 @@ class HealOnlyModeTest {
             System.clearProperty(HealOnlyMode.PROPERTY);
             assertTrue(HealOnlyMode.allows(TpDailyTaskEnum.INTEL));
             assertFalse(HealOnlyMode.allows(TpDailyTaskEnum.HEAL_INJURED));
+            assertTrue(HealOnlyMode.showsSidebarModule("GatherLayout"));
 
             System.setProperty(HealOnlyMode.PROPERTY, "true");
             assertTrue(HealOnlyMode.allows(TpDailyTaskEnum.INITIALIZE));
             assertTrue(HealOnlyMode.allows(TpDailyTaskEnum.HEAL_INJURED));
+            assertFalse(HealOnlyMode.allows(TpDailyTaskEnum.SKIP_TUTORIAL));
             assertFalse(HealOnlyMode.allows(TpDailyTaskEnum.INTEL));
             assertFalse(HealOnlyMode.allows(TpDailyTaskEnum.CUSTOM_TASK));
+            assertTrue(HealOnlyMode.showsSidebarModule("EventsLayout"));
+            assertTrue(HealOnlyMode.showsSidebarModule("CharacterLayout"));
+            assertFalse(HealOnlyMode.showsSidebarModule("GatherLayout"));
+            assertFalse(HealOnlyMode.showsSidebarModule("SkipTutorialLayout"));
         } finally {
             if (previous == null) {
                 System.clearProperty(HealOnlyMode.PROPERTY);

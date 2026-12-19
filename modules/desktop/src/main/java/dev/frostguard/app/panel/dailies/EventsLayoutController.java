@@ -10,6 +10,7 @@ import javafx.scene.control.ComboBox;
 import javafx.scene.control.Label;
 import javafx.scene.control.TextField;
 import javafx.scene.control.Tooltip;
+import javafx.scene.Node;
 import javafx.scene.layout.VBox;
 
 public class EventsLayoutController extends AbstractProfileController {
@@ -32,6 +33,9 @@ public class EventsLayoutController extends AbstractProfileController {
     private VBox healInjuredCard;
 
     @FXML
+    private VBox eventsPageRoot;
+
+    @FXML
     private void initialize() {
         fillFlagOptions();
         showHealInjuredOnlyInHealMode();
@@ -46,6 +50,14 @@ public class EventsLayoutController extends AbstractProfileController {
         if (healInjuredCard != null) {
             healInjuredCard.setVisible(healOnly);
             healInjuredCard.setManaged(healOnly);
+        }
+        if (!healOnly || eventsPageRoot == null) {
+            return;
+        }
+        for (Node child : eventsPageRoot.getChildren()) {
+            boolean keep = child == healInjuredCard;
+            child.setVisible(keep);
+            child.setManaged(keep);
         }
     }
 

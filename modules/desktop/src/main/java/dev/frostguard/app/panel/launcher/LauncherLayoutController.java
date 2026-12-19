@@ -578,9 +578,11 @@ public class LauncherLayoutController implements IProfileLoadListener, StaminaCh
         controlTabs.getTabs().addAll(
                 makeTab("Logs", logsPane),
                 makeTab("Profiles", profilesPane),
-                makeTab("Tasks", taskPane),
-                makeTab("Custom Tasks", customTasksPane)
+                makeTab("Tasks", taskPane)
         );
+        if (!dev.frostguard.api.runtime.HealOnlyMode.enabled()) {
+            controlTabs.getTabs().add(makeTab("Custom Tasks", customTasksPane));
+        }
         controlTabs.setMaxWidth(Double.MAX_VALUE);
         controlTabs.setMaxHeight(Double.MAX_VALUE);
 
@@ -747,6 +749,9 @@ public class LauncherLayoutController implements IProfileLoadListener, StaminaCh
         //@formatter:on
 
         for (ModuleDefinition module : modules) {
+            if (!dev.frostguard.api.runtime.HealOnlyMode.showsSidebarModule(module.fxmlName())) {
+                continue;
+            }
             consoleLogLayoutController.appendMessage(
                     new LogMessageData(TpMessageSeverityEnum.INFO, "Loading module: " + module.buttonTitle(), "-", "-"));
 

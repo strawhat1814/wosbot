@@ -17,7 +17,7 @@
       VBox.vgrow="ALWAYS" HBox.hgrow="ALWAYS" maxWidth="Infinity" maxHeight="Infinity">
     <ScrollPane VBox.vgrow="ALWAYS" vbarPolicy="AS_NEEDED" hbarPolicy="NEVER" 
                 fitToWidth="true" styleClass="task-page-scroll">
-        <VBox maxWidth="Infinity" maxHeight="Infinity" styleClass="task-page-root">
+        <VBox fx:id="eventsPageRoot" maxWidth="Infinity" maxHeight="Infinity" styleClass="task-page-root">
 
             <!-- Heal Injured (window-gated) -->
             <VBox fx:id="healInjuredCard" styleClass="content-card">

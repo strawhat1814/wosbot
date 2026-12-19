@@ -558,6 +558,9 @@ public class ScheduleService {
 	}
 
 	private DelayedTask startupTaskFor(AccountDescriptor account) {
+		if (dev.frostguard.api.runtime.HealOnlyMode.enabled()) {
+			return DelayedTaskRegistry.create(TpDailyTaskEnum.INITIALIZE, account);
+		}
 		if (Boolean.TRUE.equals(account.getConfig(ConfigurationKeyEnum.SKIP_TUTORIAL_ENABLED_BOOL, Boolean.class))) {
 			log(TpMessageSeverityEnum.INFO, "ScheduleService", account.getName(),
 					"Tutorial bypass enabled; standard initialization skipped");

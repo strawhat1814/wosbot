@@ -5,6 +5,7 @@ import dev.frostguard.api.configs.TpDailyTaskEnum;
 /**
  * Heal-only launches watch and run Heal Injured, and nothing else.
  * Farming launches leave Heal Injured out of the scheduler and the Events page.
+ * Initialize stays allowed so shared-login handshake can still run.
  */
 public final class HealOnlyMode {
     public static final String PROPERTY = "frostguard.heal.only";
@@ -30,9 +31,15 @@ public final class HealOnlyMode {
         }
         if (enabled()) {
             return task == TpDailyTaskEnum.INITIALIZE
-                    || task == TpDailyTaskEnum.SKIP_TUTORIAL
                     || task == TpDailyTaskEnum.HEAL_INJURED;
         }
         return task != TpDailyTaskEnum.HEAL_INJURED;
+    }
+
+    public static boolean showsSidebarModule(String fxmlName) {
+        if (!enabled()) {
+            return true;
+        }
+        return "EventsLayout".equals(fxmlName) || "CharacterLayout".equals(fxmlName);
     }
 }
