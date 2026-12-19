@@ -15,7 +15,9 @@
    enough troops for a heal of about 5 seconds, and tap Heal.
 7. A timer of 5 seconds or less is treated as instant and is left running.
 8. **Finish** is never tapped.
-9. Initialize leaves an already open Heal Injured dialog in place.
+9. Initialize leaves an already open Heal Injured dialog in place. Shared-login
+   handshake still runs when that dialog is closed. While the dialog stays open,
+   handshake is deferred so Initialize does not tap or Back out of Heal Injured.
 
 The farming app and the heal-only app share emulators, so only one of them
 should run at a time.

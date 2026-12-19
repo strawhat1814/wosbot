@@ -196,10 +196,6 @@ public class InitializeRoutine extends DelayedTask {
 		ensureGameInstalled();
 		ensureGameRunning();
 
-		if (acceptOpenHealInjuredWindow()) {
-			return;
-		}
-
 		SharedLoginPair sharedPair = SharedLoginPair.resolve(
 				profile,
 				id -> ProfileService.obtain().fetchAllAccounts().stream()
@@ -207,6 +203,20 @@ public class InitializeRoutine extends DelayedTask {
 						.findFirst()
 						.orElse(null))
 				.orElse(null);
+		boolean healWindowOpen = healInjuredWindowOpen();
+		if (sharedPair != null && healWindowOpen) {
+			// Character OCR cannot run through the Heal Injured dialog. Leave it open
+			// and let Heal Injured proceed; handshake runs on the next Initialize
+			// after the dialog is closed.
+			logInfo("Heal Injured is open — deferring shared-login handshake so the dialog stays open.");
+			SharedLoginPairGate.markReady(sharedPair);
+			acceptOpenHealInjuredWindow();
+			return;
+		}
+		if (sharedPair == null && acceptOpenHealInjuredWindow()) {
+			return;
+		}
+
 		if (sharedPair != null) {
 			if (SharedLoginPresence.isHumanHeld(sharedPair, profile.getId())) {
 				logInfo("Shared login human-held for this profile; Initialize no-op (bot peer farms)");
@@ -249,7 +259,14 @@ public class InitializeRoutine extends DelayedTask {
 				return;
 			}
 			SharedLoginPairGate.markReady(sharedPair);
+			if (acceptOpenHealInjuredWindow()) {
+				return;
+			}
 			handleInitializationSuccess();
+			return;
+		}
+
+		if (acceptOpenHealInjuredWindow()) {
 			return;
 		}
 
@@ -1944,7 +1961,9 @@ public class InitializeRoutine extends DelayedTask {
 	 */
 	private void handleInitializationSuccess() {
 		logInfo("Initialization successful. Reading initial stamina value.");
-		staminaHelper.updateStaminaFromHud();
+		if (!(dev.frostguard.api.runtime.HealOnlyMode.enabled() && healInjuredWindowOpen())) {
+			staminaHelper.updateStaminaFromHud();
+		}
 		logInfo("Initialization task completed successfully.");
 		notifyInitializeSucceeded();
 	}
