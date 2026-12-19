@@ -115,6 +115,10 @@ public final class CommonOCRSettings {
             buildConfig("ExpertBonusRemainingChests0123456789(): ", true,
                     255, 255, 255, TextLayout.SINGLE_LINE);
 
+    // War rally troop used/max, e.g. 181,190/1,348,790. Brown digits on the pale card.
+    public static final OcrSettingsData BEAR_RALLY_TROOP_FILL_SETTINGS =
+            buildConfig("0123456789,/", true, 148, 111, 53, TextLayout.SINGLE_LINE);
+
     // extraction pattern for pulling first integer from noisy OCR text
     public static final Pattern NUMBER_PATTERN = Pattern.compile(".*?(\\d+).*");
 

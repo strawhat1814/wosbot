@@ -225,6 +225,11 @@ public final class CommonGameAreas {
     public static final AreaData ALLIANCE_WAR_SOLO_TAB             = region(276, 103, 442, 147);
     // Back arrow + "War" title. Present only while Alliance War is open; the home War icon is not.
     public static final AreaData ALLIANCE_WAR_TITLE_AREA           = region(0, 0, 220, 90);
+    // Troop used/max on a War rally card, measured against the join-+ centre.
+    public static final int ALLIANCE_WAR_RALLY_TROOPS_LEFT         = 250;
+    public static final int ALLIANCE_WAR_RALLY_TROOPS_RIGHT        = 545;
+    public static final int ALLIANCE_WAR_RALLY_TROOPS_ABOVE_PLUS   = 86;
+    public static final int ALLIANCE_WAR_RALLY_TROOPS_BELOW_TOP    = 45;
     public static final AreaData ALLIANCE_AUTOJOIN_MENU_BUTTON     = region(260, 1200, 450, 1240);
     public static final AreaData ALLIANCE_AUTOJOIN_DISABLE_BUTTON  = region(120, 1069, 249, 1122);
 

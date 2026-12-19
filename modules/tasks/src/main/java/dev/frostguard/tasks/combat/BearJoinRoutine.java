@@ -9,9 +9,9 @@ import dev.frostguard.engine.schedule.BearBSession;
 import dev.frostguard.engine.schedule.BearBSessionStore;
 
 /**
- * Bear B join short task: stay on War, join on +, take the next visible +
- * after a confirmed join, Solo→Rally only when no + remains, until Own is due
- * or the trap window ends.
+ * Bear B join short task: stay on War, join on a green +, take the next visible
+ * green + after a confirmed join, Solo→Rally only when no green + remains, until
+ * Own is due or the trap window ends.
  */
 public class BearJoinRoutine extends AbstractBearBRoutine {
 

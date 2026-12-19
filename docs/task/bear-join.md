@@ -1,9 +1,21 @@
 # Bear rally join
 
-Mode B Join stays on Alliance War and taps the top green `+`. A configured
-preset flag is required before Deploy. After a confirmed join, the next visible
-`+` is used immediately. Solo→Rally refresh runs only when no green `+` remains,
-or after a soft fail.
+Mode B Join stays on Alliance War and taps a green `+`. A configured preset flag
+is required before Deploy. After a confirmed join, the next visible green `+` is
+used immediately. Solo→Rally refresh runs only when no green `+` remains, or
+after a soft fail. The Solo and Rally taps are immediate; the following title
+check and `+` search are the settle.
+
+A grey or already-joined blue `+` is not joinable. The plus template still
+matches a live grey `+` at threshold 90, so joinability is decided by vivid-green
+pixels on the matched button. Saved frames: a green `+` is accepted; a grey `+`
+matches the template and is rejected; a blue already-joined `+` is not a target.
+
+Troop used/max is read from the same captured frame. If the top green rally is
+at least 90% troop-full and a lower green `+` is visible, Join skips the top row
+and takes the lower one. The next pass looks back at the skipped row. Unreadable
+troop OCR keeps top-first order. Slot count is not the skip signal: a rally can
+be troop-full with free slots, and that state already greys the `+`.
 
 Solo→Rally taps require the Alliance War title (`allianceWarTitle.png`). The
 home War icon is also visible on World, so a missing icon is not proof that War

@@ -7,6 +7,7 @@ import dev.frostguard.api.domain.AccountDescriptor;
 import dev.frostguard.api.domain.FormationSlots;
 import dev.frostguard.api.domain.ImageSearchResultData;
 import dev.frostguard.api.domain.PointData;
+import dev.frostguard.api.domain.RawImageData;
 import dev.frostguard.api.domain.OcrSettingsData;
 import dev.frostguard.engine.helper.BearTrapHelper;
 import dev.frostguard.engine.helper.TemplateSearchHelper.SearchConfig;
@@ -26,6 +27,7 @@ import java.time.*;
 import java.time.format.DateTimeFormatter;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
@@ -856,14 +858,8 @@ private void manageJoinRallies(int freeMarches) {
      *         {@code null} no joinable plus icon
      */
     private Boolean attemptJoinOneRally() {
-        ImageSearchResultData plusIcon = templateSearchHelper.locatePattern(
-                BEAR_JOIN_PLUS_ICON,
-                SearchConfig.builder()
-                        .withThreshold(90)
-                        .withMaxAttempts(2)
-                        .build());
-
-        if (!plusIcon.isFound()) {
+        ImageSearchResultData plusIcon = findJoinableGreenPlus();
+        if (plusIcon == null) {
             logWarning(routineLogBearTrapLine("Zero joinable rallies detected (plus icon not present)"));
             return null;
         }
@@ -880,6 +876,30 @@ private void manageJoinRallies(int freeMarches) {
             pressBack();
             return false;
         }
+
+        return continueJoinAfterPlusTap();
+    }
+
+    private ImageSearchResultData findJoinableGreenPlus() {
+        RawImageData frame = emuManager.captureScreen(EMULATOR_NUMBER);
+        List<ImageSearchResultData> matches = emuManager.locateAllPatterns(
+                EMULATOR_NUMBER,
+                frame,
+                BEAR_JOIN_PLUS_ICON,
+                new PointData(0, 0),
+                new PointData(720, 1280),
+                90,
+                8);
+        if (matches == null || matches.isEmpty()) {
+            return null;
+        }
+        return matches.stream()
+                .filter(match -> BearJoinPlusGate.isJoinableGreen(frame, match))
+                .min(Comparator.comparingInt(match -> match.getPoint().row()))
+                .orElse(null);
+    }
+
+    private Boolean continueJoinAfterPlusTap() {
 
         if (deploymentHelper.hasNoDeployableTroops()) {
             logWarning(routineLogBearTrapLine("No deployable troops on join formation; aborting"));

@@ -32,8 +32,8 @@ import java.time.ZoneOffset;
 import java.time.format.DateTimeFormatter;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
-import java.util.Comparator;
 import java.util.List;
+import java.util.Optional;
 import java.util.OptionalLong;
 
 import dev.frostguard.api.configs.ConfigurationKeyEnum;
@@ -44,9 +44,11 @@ import dev.frostguard.api.domain.FormationSlots;
 import dev.frostguard.api.domain.ImageSearchResultData;
 import dev.frostguard.api.domain.OcrSettingsData;
 import dev.frostguard.api.domain.PointData;
+import dev.frostguard.api.domain.RawImageData;
 import dev.frostguard.engine.helper.BearTrapHelper;
 import dev.frostguard.engine.helper.TemplateSearchHelper.SearchConfig;
 import dev.frostguard.engine.nav.CommonGameAreas;
+import dev.frostguard.engine.nav.CommonOCRSettings;
 import dev.frostguard.engine.schedule.BearBSession;
 import dev.frostguard.engine.schedule.BearBSessionStore;
 import dev.frostguard.engine.schedule.BearBTiming;
@@ -60,6 +62,8 @@ import dev.frostguard.engine.service.ScheduleService;
 import dev.frostguard.engine.service.TelegramBotService;
 import dev.frostguard.vision.convert.GameTimeUtils;
 import dev.frostguard.vision.convert.RegexNumberParser;
+import dev.frostguard.vision.ocr.OcrEngine;
+import dev.frostguard.vision.ocr.OcrException;
 import dev.frostguard.vision.ocr.ResilientOcrExecutor;
 
 /**
@@ -73,7 +77,6 @@ abstract class AbstractBearBRoutine extends DelayedTask {
     private static final int TEMPLATE_RETRIES_MAX = 10;
     private static final int MAX_GATHER_RECALL_ATTEMPTS = 120;
     private static final int INSIDE_RETRY_SECONDS = 20;
-    private static final int WAR_TAB_REFRESH_SETTLE_MS = 500;
     private static final int WAR_TITLE_THRESHOLD = 90;
     private static final int WAR_TITLE_RETRIES = 2;
     private static final DateTimeFormatter DISPLAY = DateTimeFormatter.ofPattern("dd-MM-yyyy HH:mm");
@@ -411,13 +414,7 @@ abstract class AbstractBearBRoutine extends DelayedTask {
     }
 
     protected Boolean attemptJoinOneRally() {
-        List<ImageSearchResultData> plusIcons = templateSearchHelper.locateAllPatterns(
-                BEAR_JOIN_PLUS_ICON,
-                SearchConfig.builder().withThreshold(90).withMaxAttempts(2).withMaxResults(8).build());
-        ImageSearchResultData plusIcon = plusIcons.stream()
-                .filter(ImageSearchResultData::isFound)
-                .min(Comparator.comparingInt(match -> match.getPoint().row()))
-                .orElse(null);
+        ImageSearchResultData plusIcon = findJoinableGreenPlus();
         if (plusIcon == null) {
             logWarning(logLine("Zero joinable rallies detected (plus icon not present)"));
             return null;
@@ -724,10 +721,61 @@ abstract class AbstractBearBRoutine extends DelayedTask {
             return;
         }
         logInfo(logLine("Refreshing War list via Solo→Rally tabs"));
-        tapInside(CommonGameAreas.ALLIANCE_WAR_SOLO_TAB, 1, WAR_TAB_REFRESH_SETTLE_MS);
-        sleepTask(WAR_TAB_REFRESH_SETTLE_MS);
-        tapInside(CommonGameAreas.ALLIANCE_WAR_RALLY_TAB, 1, WAR_TAB_REFRESH_SETTLE_MS);
-        sleepTask(WAR_TAB_REFRESH_SETTLE_MS);
+        tapInside(CommonGameAreas.ALLIANCE_WAR_SOLO_TAB);
+        tapInside(CommonGameAreas.ALLIANCE_WAR_RALLY_TAB);
+    }
+
+    /**
+     * Capture once, keep only green {@code +} rows, then skip a nearly-full top
+     * rally when a lower green {@code +} is visible.
+     */
+    private ImageSearchResultData findJoinableGreenPlus() {
+        RawImageData frame = emuManager.captureScreen(EMULATOR_NUMBER);
+        List<ImageSearchResultData> matches = emuManager.locateAllPatterns(
+                EMULATOR_NUMBER,
+                frame,
+                BEAR_JOIN_PLUS_ICON,
+                new PointData(0, 0),
+                new PointData(720, 1280),
+                90,
+                8);
+        if (matches == null || matches.isEmpty()) {
+            return null;
+        }
+        List<BearJoinCandidateSelector.Candidate> candidates = new ArrayList<>();
+        for (ImageSearchResultData match : matches) {
+            if (!BearJoinPlusGate.isJoinableGreen(frame, match)) {
+                continue;
+            }
+            candidates.add(new BearJoinCandidateSelector.Candidate(match, readTroopFill(frame, match)));
+        }
+        ImageSearchResultData chosen = BearJoinCandidateSelector.choose(candidates);
+        if (chosen != null && candidates.size() > 1) {
+            BearJoinCandidateSelector.Candidate top = candidates.stream()
+                    .min((left, right) -> Integer.compare(left.plus().getPoint().row(), right.plus().getPoint().row()))
+                    .orElse(null);
+            if (top != null && top.plus() != chosen && top.fill().isPresent() && top.fill().get().nearlyFull()) {
+                logInfo(logLine("Skipping nearly-full top rally ("
+                        + top.fill().get().current() + "/" + top.fill().get().max()
+                        + "); joining lower green +"));
+            }
+        }
+        return chosen;
+    }
+
+    private Optional<BearRallyTroopFill.Fill> readTroopFill(RawImageData frame, ImageSearchResultData plus) {
+        AreaData area = BearRallyTroopFill.troopsArea(plus);
+        try {
+            String text = OcrEngine.recognizeText(
+                    frame,
+                    area.topLeft(),
+                    area.bottomRight(),
+                    CommonOCRSettings.BEAR_RALLY_TROOP_FILL_SETTINGS);
+            return BearRallyTroopFill.parse(text);
+        } catch (OcrException e) {
+            logDebug(logLine("Troop fill OCR failed: " + e.getMessage()));
+            return Optional.empty();
+        }
     }
 
     private long scanMarchTime() {
