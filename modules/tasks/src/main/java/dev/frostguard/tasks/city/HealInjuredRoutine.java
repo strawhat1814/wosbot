@@ -1,0 +1,478 @@
+package dev.frostguard.tasks.city;
+
+import java.time.Duration;
+import java.time.LocalDateTime;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Locale;
+
+import dev.frostguard.api.configs.ConfigurationKeyEnum;
+import dev.frostguard.api.configs.TemplatesEnum;
+import dev.frostguard.api.configs.TpDailyTaskEnum;
+import dev.frostguard.api.domain.AccountDescriptor;
+import dev.frostguard.api.domain.AreaData;
+import dev.frostguard.api.domain.ImageSearchResultData;
+import dev.frostguard.api.domain.PointData;
+import dev.frostguard.engine.helper.TemplateSearchHelper.SearchConfig;
+import dev.frostguard.engine.nav.CommonOCRSettings;
+import dev.frostguard.engine.schedule.DelayedTask;
+import dev.frostguard.engine.schedule.LaunchPoint;
+import dev.frostguard.tasks.diagnostics.TaskDiagnosticSnapshots;
+import dev.frostguard.vision.convert.GameTimeUtils;
+
+/**
+ * Heals while the Heal Injured dialog stays open.
+ * A timed heal is cancelled with the red minus. Selected counts are reduced
+ * from the observed seconds per troop so the next heal fits the instant window.
+ * Finish is never tapped.
+ */
+public class HealInjuredRoutine extends DelayedTask {
+
+    static final int POLL_MINUTES = 1;
+    static final int INSTANT_SECONDS = 5;
+    static final int MAX_ROUNDS = 24;
+    static final int MAX_SCROLLS = 3;
+    static final String RETRY_FALLBACK =
+            "fallback retry; outcome is a fallback, not a completed heal";
+
+    private static final long SETTLE_MS = 700L;
+    private static final long AFTER_CANCEL_MS = 900L;
+
+    /** Title measured on a 720x1280 Heal Injured frame. */
+    private static final AreaData TITLE_AREA = AreaData.of(180, 200, 540, 310);
+    private static final AreaData HEALING_AREA = AreaData.of(100, 730, 250, 800);
+    private static final AreaData CANCEL_AREA = AreaData.of(540, 720, 640, 810);
+    private static final AreaData TIMER_AREA = AreaData.of(390, 746, 548, 782);
+    private static final AreaData BUTTON_AREA = AreaData.of(70, 800, 660, 900);
+    private static final AreaData CONFIRM_TEXT_AREA = AreaData.of(120, 400, 600, 780);
+    private static final AreaData CONFIRM_TAP_AREA = AreaData.of(250, 680, 470, 770);
+    /** Idle Heal shares the lower dialog band. Tapped only when Finish is absent. */
+    private static final AreaData HEAL_TAP_AREA = AreaData.of(250, 815, 470, 880);
+
+    private static final int COUNT_LEFT = 522;
+    private static final int COUNT_RIGHT = 608;
+    private static final int COUNT_TOP = 446;
+    private static final int COUNT_BOTTOM = 482;
+    private static final int ROW_PITCH = 144;
+    private static final int VISIBLE_ROWS = 3;
+    /** While healing, count pills at or below this row sit under the healing bar. */
+    private static final int HEALING_COUNT_FLOOR_Y = 720;
+    private static final int IDLE_COUNT_FLOOR_Y = 790;
+
+    private static final SearchConfig TITLE_SEARCH = SearchConfig.builder()
+            .withMaxAttempts(2)
+            .withDelay(120L)
+            .withThreshold(85)
+            .withArea(TITLE_AREA)
+            .build();
+
+    private static final SearchConfig HEALING_SEARCH = SearchConfig.builder()
+            .withMaxAttempts(2)
+            .withDelay(100L)
+            .withThreshold(80)
+            .withArea(HEALING_AREA)
+            .build();
+
+    private static final SearchConfig CANCEL_SEARCH = SearchConfig.builder()
+            .withMaxAttempts(2)
+            .withDelay(100L)
+            .withThreshold(80)
+            .withArea(CANCEL_AREA)
+            .build();
+
+    public HealInjuredRoutine(AccountDescriptor profile, TpDailyTaskEnum tpDailyTask) {
+        super(profile, tpDailyTask);
+    }
+
+    @Override
+    public LaunchPoint getRequiredStartLocation() {
+        return LaunchPoint.ANY;
+    }
+
+    @Override
+    protected void execute() {
+        if (!enabled()) {
+            setRecurring(false);
+            logInfo("Heal Injured disabled — not watching the dialog");
+            return;
+        }
+        if (!windowOpen()) {
+            scheduleClosedWindowCheck();
+            return;
+        }
+
+        logInfo("Heal Injured open — healing until the dialog closes");
+        boolean retryScheduled = false;
+        try {
+            for (int round = 1; round <= MAX_ROUNDS; round++) {
+                if (!windowOpen()) {
+                    logInfo("Heal Injured closed — stopping");
+                    return;
+                }
+                if (healingVisible()) {
+                    if (!handleActiveHeal(round)) {
+                        retryScheduled = windowOpen();
+                        return;
+                    }
+                    continue;
+                }
+                if (!startHealIfReady(round)) {
+                    retryScheduled = windowOpen();
+                    return;
+                }
+            }
+            logWarning("Heal Injured still open after " + MAX_ROUNDS
+                    + " rounds; " + diagnosticSnapshot("round-limit"));
+        } finally {
+            if (enabled() && !retryScheduled) {
+                scheduleNextCheck("dialog watch");
+            }
+        }
+    }
+
+    static double secondsPerTroop(long healSeconds, int selectedTroops) {
+        if (healSeconds <= 0 || selectedTroops <= 0) {
+            return 0;
+        }
+        return (double) healSeconds / selectedTroops;
+    }
+
+    /**
+     * Keeps only as many selected troops as fit in the instant window.
+     * The live timer already includes healing-speed bonuses.
+     */
+    static int[] reducedCounts(int[] selected, long healSeconds, int instantSeconds) {
+        int[] reduced = selected.clone();
+        int total = 0;
+        for (int count : selected) {
+            total += Math.max(0, count);
+        }
+        if (total <= 0 || healSeconds <= instantSeconds) {
+            return reduced;
+        }
+        int keep = Math.max(1, (int) Math.floor(instantSeconds * (double) total / healSeconds));
+        if (keep >= total) {
+            return reduced;
+        }
+        int assigned = 0;
+        int largest = 0;
+        for (int i = 0; i < selected.length; i++) {
+            if (selected[i] <= 0) {
+                reduced[i] = 0;
+                continue;
+            }
+            reduced[i] = (int) Math.floor(selected[i] * (double) keep / total);
+            assigned += reduced[i];
+            if (selected[i] > selected[largest]) {
+                largest = i;
+            }
+        }
+        if (assigned == 0) {
+            reduced[largest] = 1;
+            return reduced;
+        }
+        for (int i = 0; i < reduced.length && assigned < keep; i++) {
+            if (selected[i] > reduced[i]) {
+                reduced[i]++;
+                assigned++;
+            }
+        }
+        return reduced;
+    }
+
+    static boolean timerRequiresCancel(Duration remaining) {
+        return remaining != null && remaining.getSeconds() > INSTANT_SECONDS;
+    }
+
+    static LocalDateTime nextCheckAt(LocalDateTime now) {
+        return now.plusMinutes(POLL_MINUTES);
+    }
+
+    private boolean handleActiveHeal(int round) {
+        Duration remaining = readHealTimer();
+        if (remaining == null) {
+            logWarning("Heal Injured timer unreadable on round " + round
+                    + "; leaving the heal running. " + diagnosticSnapshot("timer-unreadable"));
+            sleepTask(SETTLE_MS);
+            return windowOpen();
+        }
+        if (!timerRequiresCancel(remaining)) {
+            logInfo("Heal Injured timer " + remaining.getSeconds()
+                    + "s is within the instant window — waiting");
+            sleepTask(SETTLE_MS);
+            return true;
+        }
+        logInfo("Heal Injured timer " + formatTimer(remaining)
+                + " is not instant — cancel, reduce, and heal again");
+        if (!cancelTimedHeal()) {
+            logWarning("Heal Injured cancel did not clear the timer; "
+                    + diagnosticSnapshot("cancel-failed"));
+            scheduleRetry("cancel did not clear the healing timer");
+            return false;
+        }
+        if (!windowOpen()) {
+            return false;
+        }
+        if (!reduceSelectedCounts(remaining)) {
+            scheduleRetry("troop counts could not be reduced");
+            return false;
+        }
+        return true;
+    }
+
+    private boolean startHealIfReady(int round) {
+        String buttons = readButtons();
+        if (buttons == null) {
+            logWarning("Heal Injured buttons unreadable on round " + round + "; "
+                    + diagnosticSnapshot("buttons-unreadable"));
+            sleepTask(SETTLE_MS);
+            return windowOpen();
+        }
+        String normalized = buttons.toLowerCase(Locale.ROOT);
+        if (normalized.contains("finish")) {
+            logInfo("Heal Injured Finish is visible — waiting for Heal, not spending gems");
+            sleepTask(SETTLE_MS);
+            return true;
+        }
+        if (!normalized.contains("heal")) {
+            logInfo("Heal Injured has no Heal button on round " + round + " — waiting");
+            sleepTask(SETTLE_MS);
+            return true;
+        }
+        logInfo("Heal Injured tapping Heal");
+        tapInside(HEAL_TAP_AREA);
+        sleepTask(SETTLE_MS);
+        return true;
+    }
+
+    private boolean cancelTimedHeal() {
+        ImageSearchResultData minus = templateSearchHelper.locatePattern(
+                TemplatesEnum.HEAL_INJURED_CANCEL, CANCEL_SEARCH);
+        if (minus == null || !minus.isFound()) {
+            logWarning("Heal Injured red minus was not found");
+            return false;
+        }
+        tapInside(minus);
+        sleepTask(AFTER_CANCEL_MS);
+        if (!healingVisible()) {
+            return true;
+        }
+        String confirm = readConfirmText();
+        if (confirm != null && confirm.toLowerCase(Locale.ROOT).contains("confirm")
+                && !confirm.toLowerCase(Locale.ROOT).contains("finish")) {
+            logInfo("Heal Injured confirming cancel");
+            tapInside(CONFIRM_TAP_AREA);
+            sleepTask(AFTER_CANCEL_MS);
+        }
+        return !healingVisible();
+    }
+
+    private boolean reduceSelectedCounts(Duration healTime) {
+        int floor = healingVisible() ? HEALING_COUNT_FLOOR_Y : IDLE_COUNT_FLOOR_Y;
+        List<int[]> pages = new ArrayList<>();
+        Integer previousLast = null;
+        for (int scroll = 0; scroll <= MAX_SCROLLS; scroll++) {
+            int[] page = readVisibleCounts(floor);
+            if (page.length == 0) {
+                break;
+            }
+            if (scroll > 0 && previousLast != null && page[0] == previousLast) {
+                int[] trimmed = new int[page.length - 1];
+                System.arraycopy(page, 1, trimmed, 0, trimmed.length);
+                page = trimmed;
+            }
+            if (page.length == 0) {
+                break;
+            }
+            pages.add(page);
+            previousLast = page[page.length - 1];
+            if (scroll == MAX_SCROLLS) {
+                break;
+            }
+            swipe(new PointData(360, 640), new PointData(360, 470), 400);
+            sleepTask(SETTLE_MS);
+            int[] next = readVisibleCounts(floor);
+            if (next.length == 0 || next[0] == page[0]) {
+                break;
+            }
+        }
+        if (pages.isEmpty()) {
+            logWarning("Heal Injured found no troop counts to reduce; "
+                    + diagnosticSnapshot("counts-missing"));
+            return false;
+        }
+        int[] current = flatten(pages);
+        int total = 0;
+        for (int count : current) {
+            total += Math.max(0, count);
+        }
+        long healSeconds = healTime == null ? 0 : healTime.getSeconds();
+        double perTroop = secondsPerTroop(healSeconds, total);
+        int[] reduced = reducedCounts(current, healSeconds, INSTANT_SECONDS);
+        logInfo("Heal Injured timer " + healSeconds + "s for " + total
+                + " troops, about " + String.format(Locale.ROOT, "%.2f", perTroop)
+                + "s each — reducing the selection to fit " + INSTANT_SECONDS + "s");
+        for (int i = 1; i < pages.size(); i++) {
+            swipe(new PointData(360, 470), new PointData(360, 640), 400);
+            sleepTask(SETTLE_MS);
+        }
+        int offset = 0;
+        boolean changed = false;
+        for (int pageIndex = 0; pageIndex < pages.size(); pageIndex++) {
+            int[] page = pages.get(pageIndex);
+            int row = pageIndex == 0 ? 0 : 1;
+            for (int i = 0; i < page.length; i++) {
+                int next = reduced[offset + i];
+                if (next != page[i]) {
+                    AreaData pill = countArea(row + i);
+                    if (!writeCount(pill, next)) {
+                        logWarning("Heal Injured count write failed for " + page[i]
+                                + " -> " + next + "; " + diagnosticSnapshot("count-write"));
+                        return false;
+                    }
+                    changed = true;
+                    logInfo("Heal Injured reduced a troop count from " + page[i] + " to " + next);
+                }
+            }
+            offset += page.length;
+            if (pageIndex + 1 < pages.size()) {
+                swipe(new PointData(360, 640), new PointData(360, 470), 400);
+                sleepTask(SETTLE_MS);
+            }
+        }
+        if (!changed) {
+            logInfo("Heal Injured counts already fit the instant window");
+        }
+        return true;
+    }
+
+    private int[] readVisibleCounts(int floor) {
+        List<Integer> counts = new ArrayList<>();
+        for (int row = 0; row < VISIBLE_ROWS; row++) {
+            AreaData pill = countArea(row);
+            if (pill.bottomRight().getY() > floor) {
+                continue;
+            }
+            Integer count = readNumberValue(
+                    pill.topLeft(), pill.bottomRight(),
+                    CommonOCRSettings.HEAL_INJURED_COUNT_SETTINGS);
+            if (count != null) {
+                counts.add(count);
+            }
+        }
+        return counts.stream().mapToInt(Integer::intValue).toArray();
+    }
+
+    private static int[] flatten(List<int[]> pages) {
+        int size = 0;
+        for (int[] page : pages) {
+            size += page.length;
+        }
+        int[] flat = new int[size];
+        int offset = 0;
+        for (int[] page : pages) {
+            System.arraycopy(page, 0, flat, offset, page.length);
+            offset += page.length;
+        }
+        return flat;
+    }
+
+    private boolean writeCount(AreaData pill, int count) {
+        tapInside(pill);
+        sleepTask(250L);
+        emuManager.clearText(EMULATOR_NUMBER, 8);
+        emuManager.writeText(EMULATOR_NUMBER, count + "\n");
+        sleepTask(400L);
+        Integer written = readNumberValue(
+                pill.topLeft(), pill.bottomRight(),
+                CommonOCRSettings.HEAL_INJURED_COUNT_SETTINGS);
+        return written != null && written == count;
+    }
+
+    private static AreaData countArea(int row) {
+        int top = COUNT_TOP + row * ROW_PITCH;
+        return AreaData.of(COUNT_LEFT, top, COUNT_RIGHT, top + (COUNT_BOTTOM - COUNT_TOP));
+    }
+
+    private boolean windowOpen() {
+        ImageSearchResultData title = templateSearchHelper.locatePattern(
+                TemplatesEnum.HEAL_INJURED_TITLE, TITLE_SEARCH);
+        return title != null && title.isFound();
+    }
+
+    private boolean healingVisible() {
+        ImageSearchResultData healing = templateSearchHelper.locatePattern(
+                TemplatesEnum.HEAL_INJURED_HEALING, HEALING_SEARCH);
+        return healing != null && healing.isFound();
+    }
+
+    private Duration readHealTimer() {
+        return durationHelper.attemptRecognition(
+                TIMER_AREA.topLeft(),
+                TIMER_AREA.bottomRight(),
+                3,
+                150L,
+                CommonOCRSettings.MARCH_QUEUE_TIMER_SETTINGS,
+                GameTimeUtils::isAcceptedFormat,
+                GameTimeUtils::parseDuration);
+    }
+
+    private String readButtons() {
+        return stringHelper.attemptRecognition(
+                BUTTON_AREA.topLeft(),
+                BUTTON_AREA.bottomRight(),
+                3,
+                150L,
+                CommonOCRSettings.HEAL_INJURED_BUTTON_SETTINGS,
+                text -> text != null && !text.isBlank(),
+                text -> text);
+    }
+
+    private String readConfirmText() {
+        return stringHelper.attemptRecognition(
+                CONFIRM_TEXT_AREA.topLeft(),
+                CONFIRM_TEXT_AREA.bottomRight(),
+                2,
+                120L,
+                CommonOCRSettings.HEAL_INJURED_BUTTON_SETTINGS,
+                text -> text != null && !text.isBlank(),
+                text -> text);
+    }
+
+    private boolean enabled() {
+        return Boolean.TRUE.equals(
+                profile.getConfig(ConfigurationKeyEnum.HEAL_INJURED_BOOL, Boolean.class));
+    }
+
+    private void scheduleClosedWindowCheck() {
+        setRecurring(true);
+        LocalDateTime next = nextCheckAt(LocalDateTime.now());
+        rescheduleExact(next);
+        logInfo("Heal Injured window is closed — next check at " + next.toLocalTime());
+    }
+
+    private void scheduleNextCheck(String reason) {
+        setRecurring(true);
+        LocalDateTime next = nextCheckAt(LocalDateTime.now());
+        rescheduleExact(next);
+        logInfo("Heal Injured next check at " + next.toLocalTime() + " (" + reason + ")");
+    }
+
+    private void scheduleRetry(String reason) {
+        setRecurring(true);
+        LocalDateTime next = nextCheckAt(LocalDateTime.now());
+        rescheduleExact(next);
+        logWarning("Heal Injured retry at " + next.toLocalTime()
+                + " because " + reason + "; " + RETRY_FALLBACK);
+    }
+
+    private String diagnosticSnapshot(String type) {
+        return TaskDiagnosticSnapshots.capture(emuManager, EMULATOR_NUMBER, "healinjured", type);
+    }
+
+    private static String formatTimer(Duration remaining) {
+        long seconds = remaining.getSeconds();
+        return String.format(Locale.ROOT, "%02d:%02d:%02d",
+                seconds / 3600, (seconds % 3600) / 60, seconds % 60);
+    }
+}

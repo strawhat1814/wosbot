@@ -19,6 +19,34 @@
                 fitToWidth="true" styleClass="task-page-scroll">
         <VBox maxWidth="Infinity" maxHeight="Infinity" styleClass="task-page-root">
 
+            <!-- Heal Injured (window-gated) -->
+            <VBox styleClass="content-card">
+                <HBox styleClass="header-green" maxWidth="Infinity" alignment="CENTER_LEFT">
+                    <CheckBox text="Heal Injured" style="-fx-font-weight: bold;"
+                              mnemonicParsing="false" fx:id="checkBoxHealInjured" />
+                </HBox>
+                <VBox styleClass="task-section-inner">
+                    <Label wrapText="true" styleClass="task-card-description"
+                           text="Off until you enable it. When on, and only while Heal Injured is open, heal. If the heal shows a timer, tap the red minus, reduce troops from the seconds each troop needs, and heal again. Closing the window stops. Never taps Finish." />
+                </VBox>
+            </VBox>
+
+            <!-- Feast Event (HUD injection) -->
+            <VBox styleClass="content-card">
+                <HBox styleClass="header-red" maxWidth="Infinity" alignment="CENTER_LEFT">
+                    <CheckBox text="Feast Event" style="-fx-font-weight: bold;"
+                              mnemonicParsing="false" fx:id="checkBoxFeastEvent" />
+                </HBox>
+                <VBox styleClass="task-section-inner">
+                    <Label wrapText="true" styleClass="task-card-description"
+                           text="On red-dot HUD: keep tapping HUD and Eat until yellow Extra Course (dot gone ≠ done). Then resume other tasks and re-check the dot every 3 minutes." />
+                    <Separator style="-fx-opacity: 0.25;" />
+                    <Label wrapText="true" style="-fx-font-style: italic;"
+                           styleClass="task-card-description"
+                           text="End signal: Extra Course button. Also preempts early if a red-dot appears between 3-min polls." />
+                </VBox>
+            </VBox>
+
             <!-- Myriad Bazaar Configuration -->
             <VBox styleClass="content-card">
                 <HBox styleClass="header-green" maxWidth="Infinity" alignment="CENTER_LEFT">

@@ -16,6 +16,8 @@ public class DefaultTaskPriorityProvider implements TaskPriorityProvider {
     private static final Map<TpDailyTaskEnum, Integer> BUILTIN_SCORES = Map.of(
             TpDailyTaskEnum.INITIALIZE,          1000,
             TpDailyTaskEnum.SKIP_TUTORIAL,        950,
+            TpDailyTaskEnum.HEAL_INJURED,         930,
+            TpDailyTaskEnum.EVENT_FEAST,          920,
             TpDailyTaskEnum.BEAR_TRAP_OWN_RALLY,  910,
             TpDailyTaskEnum.BEAR_TRAP,            900,
             TpDailyTaskEnum.BEAR_TRAP_JOIN,       890,

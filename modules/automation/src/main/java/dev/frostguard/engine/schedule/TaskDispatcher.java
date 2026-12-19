@@ -136,6 +136,7 @@ public class TaskDispatcher implements PreemptionListener, StaminaChangeListener
         monitor.registerRule(new dev.frostguard.engine.schedule.preempt.GatherDeployPreemptionRule());
         monitor.registerRule(new dev.frostguard.engine.schedule.preempt.ManualRallyJoinPreemptionRule());
         monitor.registerRule(new dev.frostguard.engine.schedule.preempt.FeastEventPreemptionRule());
+        monitor.registerRule(new dev.frostguard.engine.schedule.preempt.HealInjuredPreemptionRule());
         monitor.registerInjectionRule(new dev.frostguard.engine.schedule.inject.HelpAllianceInjectionRule());
         monitor.registerInjectionRule(new dev.frostguard.engine.schedule.inject.FurnaceUpgradeInjectionRule());
 

@@ -81,6 +81,20 @@ public final class CommonOCRSettings {
     public static final OcrSettingsData MARCH_QUEUE_TIMER_SETTINGS =
             buildConfig("0123456789:", true, 255, 255, 255, TextLayout.SINGLE_LINE);
 
+    // Heal Injured count pills: light digits on a blue-gray field.
+    public static final OcrSettingsData HEAL_INJURED_COUNT_SETTINGS =
+            OcrSettingsData.builder()
+                    .allowedGlyphs("0123456789")
+                    .textLayout(TextLayout.SINGLE_LINE)
+                    .build();
+
+    // Heal Injured bottom buttons and cancel-confirm text.
+    public static final OcrSettingsData HEAL_INJURED_BUTTON_SETTINGS =
+            OcrSettingsData.builder()
+                    .allowedGlyphs(LATIN_LETTERS)
+                    .textLayout(TextLayout.SINGLE_LINE)
+                    .build();
+
     public static final OcrSettingsData INTEL_COOLDOWN_SETTINGS =
             buildConfig("0123456789:", true, 255, 255, 255, TextLayout.SINGLE_LINE);
 

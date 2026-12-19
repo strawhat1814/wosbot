@@ -1,0 +1,74 @@
+package dev.frostguard.vision.match;
+
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.awt.image.BufferedImage;
+import java.io.InputStream;
+import java.util.Objects;
+
+import javax.imageio.ImageIO;
+
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.Test;
+
+import dev.frostguard.api.configs.TemplatesEnum;
+import dev.frostguard.api.domain.ImageSearchResultData;
+import dev.frostguard.api.domain.PointData;
+import dev.frostguard.api.domain.RawImageData;
+
+class HealInjuredTitleMatchTest {
+
+    private static final int THRESHOLD = 85;
+    private static final PointData TITLE_TL = new PointData(180, 200);
+    private static final PointData TITLE_BR = new PointData(540, 310);
+    private static final PointData CANCEL_TL = new PointData(540, 720);
+    private static final PointData CANCEL_BR = new PointData(640, 810);
+
+    @BeforeAll
+    static void loadNative() throws Exception {
+        OpenCvPatternLocator.loadNativeLibrary();
+    }
+
+    @Test
+    void matchesTitleAndCancelMinusOnHealingDialog() throws Exception {
+        RawImageData frame = loadFrame("infirmary/heal-injured-healing.png");
+        ImageSearchResultData title = OpenCvPatternLocator.locatePattern(
+                frame, TemplatesEnum.HEAL_INJURED_TITLE.getTemplate(),
+                TITLE_TL, TITLE_BR, THRESHOLD);
+        ImageSearchResultData cancel = OpenCvPatternLocator.locatePattern(
+                frame, TemplatesEnum.HEAL_INJURED_CANCEL.getTemplate(),
+                CANCEL_TL, CANCEL_BR, 80);
+        assertTrue(title.isFound(), "Heal Injured title should match, score=" + title.getMatchScore());
+        assertTrue(cancel.isFound(), "Red minus should match, score=" + cancel.getMatchScore());
+    }
+
+    @Test
+    void rejectsBlankFrameWithoutHealDialog() throws Exception {
+        RawImageData frame = loadFrame("infirmary/blank.png");
+        ImageSearchResultData title = OpenCvPatternLocator.locatePattern(
+                frame, TemplatesEnum.HEAL_INJURED_TITLE.getTemplate(),
+                TITLE_TL, TITLE_BR, THRESHOLD);
+        assertFalse(title.isFound(), "Blank frame must not match Heal Injured, score=" + title.getMatchScore());
+    }
+
+    private static RawImageData loadFrame(String resource) throws Exception {
+        try (InputStream in = HealInjuredTitleMatchTest.class.getClassLoader().getResourceAsStream(resource)) {
+            BufferedImage image = ImageIO.read(Objects.requireNonNull(in, resource));
+            int width = image.getWidth();
+            int height = image.getHeight();
+            byte[] pixels = new byte[width * height * 4];
+            for (int y = 0; y < height; y++) {
+                for (int x = 0; x < width; x++) {
+                    int rgb = image.getRGB(x, y);
+                    int index = (y * width + x) * 4;
+                    pixels[index] = (byte) ((rgb >> 16) & 0xff);
+                    pixels[index + 1] = (byte) ((rgb >> 8) & 0xff);
+                    pixels[index + 2] = (byte) (rgb & 0xff);
+                    pixels[index + 3] = (byte) 255;
+                }
+            }
+            return RawImageData.capture(pixels, width, height, 32);
+        }
+    }
+}

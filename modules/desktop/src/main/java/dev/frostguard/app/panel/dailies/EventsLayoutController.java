@@ -16,7 +16,7 @@ public class EventsLayoutController extends AbstractProfileController {
     @FXML
     private CheckBox checkBoxTundraEvent, checkBoxTundraUseGems, checkBoxTundraSSR, checkBoxHeroMission,
         checkBoxEndlessTrial, checkBoxMercenaryEvent, checkBoxMercenaryAskHelp, checkBoxJourneyofLight,
-        checkBoxMyriadBazaar, checkBoxTundraEventActivationHour;
+        checkBoxMyriadBazaar, checkBoxFeastEvent, checkBoxHealInjured, checkBoxTundraEventActivationHour;
 
     @FXML
     private TextField textfieldTundraActivationHour;
@@ -52,6 +52,8 @@ public class EventsLayoutController extends AbstractProfileController {
         checkBoxMappings.put(checkBoxMercenaryAskHelp, ConfigurationKeyEnum.MERCENARY_ASK_HELP_BOOL);
         checkBoxMappings.put(checkBoxJourneyofLight, ConfigurationKeyEnum.JOURNEY_OF_LIGHT_BOOL);
         checkBoxMappings.put(checkBoxMyriadBazaar, ConfigurationKeyEnum.MYRIAD_BAZAAR_EVENT_BOOL);
+        checkBoxMappings.put(checkBoxFeastEvent, ConfigurationKeyEnum.FEAST_EVENT_BOOL);
+        checkBoxMappings.put(checkBoxHealInjured, ConfigurationKeyEnum.HEAL_INJURED_BOOL);
 
         comboBoxMappings.put(comboBoxMercenaryFlag, ConfigurationKeyEnum.MERCENARY_FLAG_INT);
         comboBoxMappings.put(comboBoxHeroMissionFlag, ConfigurationKeyEnum.HERO_MISSION_FLAG_INT);

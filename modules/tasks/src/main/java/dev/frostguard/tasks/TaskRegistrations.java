@@ -117,6 +117,8 @@ public class TaskRegistrations {
             case MERCENARY_EVENT -> new MercenaryEventRoutine(profile, type);
             case EVENT_JOURNEY_OF_LIGHT -> new JourneyofLightRoutine(profile, type);
             case EVENT_MYRIAD_BAZAAR -> new MyriadBazaarEventRoutine(profile, type);
+            case EVENT_FEAST -> new FeastEventRoutine(profile, type);
+            case HEAL_INJURED -> new HealInjuredRoutine(profile, type);
             case FISHING_MINIGAME -> new FishingMinigameRoutine(profile, type);
 
             // Lifecycle

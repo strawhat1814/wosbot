@@ -38,6 +38,7 @@ class IdleWakePolicyTest {
         assertTrue(IdleWakePolicy.isHard(TpDailyTaskEnum.ARENA));
         assertTrue(IdleWakePolicy.isHard(TpDailyTaskEnum.BANK));
         assertTrue(IdleWakePolicy.isHard(TpDailyTaskEnum.EVENT_FEAST));
+        assertTrue(IdleWakePolicy.isHard(TpDailyTaskEnum.HEAL_INJURED));
         assertTrue(IdleWakePolicy.isHard(TpDailyTaskEnum.ALLIANCE_AUTOJOIN));
         assertFalse(IdleWakePolicy.isHard(TpDailyTaskEnum.INITIALIZE));
     }
