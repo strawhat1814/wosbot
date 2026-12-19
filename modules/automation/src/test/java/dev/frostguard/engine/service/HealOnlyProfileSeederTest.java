@@ -23,5 +23,6 @@ class HealOnlyProfileSeederTest {
         assertEquals("true", copy.getConfigs().get(0).getRawValue());
         assertEquals(ConfigurationKeyEnum.HEAL_INJURED_BOOL, copy.getConfigs().get(0).getSettingKey());
         assertEquals(1, copy.getConfigs().size());
+        assertTrue(HealOnlyProfileSeeder.isHealProfile(copy));
     }
 }

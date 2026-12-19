@@ -34,7 +34,8 @@ public final class HealOnlyProfileSeeder {
             return;
         }
         ProfileService profiles = ProfileService.obtain();
-        if (!profiles.fetchAllAccounts().isEmpty()) {
+        List<AccountDescriptor> existing = profiles.fetchAllAccounts();
+        if (existing.stream().anyMatch(HealOnlyProfileSeeder::isHealProfile)) {
             return;
         }
         Path source = sourceDatabase();
@@ -47,6 +48,13 @@ public final class HealOnlyProfileSeeder {
         for (AccountDescriptor copy : copies) {
             if (profiles.createAccount(copy)) {
                 created++;
+            }
+        }
+        if (created > 0) {
+            for (AccountDescriptor account : existing) {
+                if (isAutoDefault(account)) {
+                    profiles.removeAccount(account);
+                }
             }
         }
         LOG.info("Heal-only workspace seeded {} profile(s) that only heal", created);
@@ -107,5 +115,13 @@ public final class HealOnlyProfileSeeder {
 
     private static String blankToNull(String value) {
         return value == null || value.isBlank() ? null : value;
+    }
+
+    static boolean isHealProfile(AccountDescriptor account) {
+        return account != null && account.getName() != null && account.getName().startsWith("Heal ");
+    }
+
+    static boolean isAutoDefault(AccountDescriptor account) {
+        return account != null && "Default".equals(account.getName());
     }
 }
