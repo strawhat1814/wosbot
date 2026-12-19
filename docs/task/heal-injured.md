@@ -4,8 +4,8 @@
 
 1. Farming launches hide Heal Injured and do not watch or run it.
 2. The heal-only launcher uses workspace `nightly/heal-only`. Its profiles only
-   run Initialize and Heal Injured. Initialize still runs shared-login handshake
-   when those profiles are paired. Other task pages stay hidden.
+   run Initialize and Heal Injured. Heal-only does not run shared-login
+   handshake. Other task pages stay hidden.
 3. Heal-only inherits the farming workspace emulator, MuMu path, slot limit, and
    launch delay so it does not fall back to LDPlayer.
 4. Heal Injured runs while the **Heal Injured** title is open, or while the
@@ -37,9 +37,7 @@
     still reduced from the Heal button timer.
 12. **Finish** is never tapped.
 13. Initialize leaves an already open Heal Injured dialog or Troop Healing
-    Speedup window in place. Shared-login handshake still runs when that dialog
-    is closed. While the dialog stays open, handshake is deferred so Initialize
-    does not tap or Back out of Heal Injured.
+    Speedup window in place. Heal-only does not run shared-login handshake.
 
 The farming app and the heal-only app share emulators, so only one of them
 should run at a time.

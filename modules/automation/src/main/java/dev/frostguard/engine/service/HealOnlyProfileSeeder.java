@@ -24,8 +24,9 @@ import dev.frostguard.api.runtime.HealOnlyMode;
 import dev.frostguard.api.runtime.WorkspacePaths;
 
 /**
- * Heal-only launches copy farming emulator settings, seed heal profiles, and
- * keep shared-login peers so Initialize handshake still works.
+ * Heal-only launches copy farming emulator settings and seed heal profiles.
+ * Shared-login peers may still be copied; heal-only Initialize does not
+ * handshake.
  */
 public final class HealOnlyProfileSeeder {
     private static final Logger LOG = LoggerFactory.getLogger(HealOnlyProfileSeeder.class);

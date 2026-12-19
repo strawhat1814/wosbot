@@ -5,7 +5,8 @@ import dev.frostguard.api.configs.TpDailyTaskEnum;
 /**
  * Heal-only launches watch and run Heal Injured, and nothing else.
  * Farming launches leave Heal Injured out of the scheduler and the Events page.
- * Initialize stays allowed so shared-login handshake can still run.
+ * Heal-only Initialize starts the game and leaves an open Heal Injured dialog
+ * in place. It does not run shared-login handshake.
  */
 public final class HealOnlyMode {
     public static final String PROPERTY = "frostguard.heal.only";

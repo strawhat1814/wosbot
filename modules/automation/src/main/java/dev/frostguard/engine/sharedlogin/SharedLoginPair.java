@@ -5,6 +5,7 @@ import java.util.Optional;
 import java.util.function.Function;
 
 import dev.frostguard.api.domain.AccountDescriptor;
+import dev.frostguard.api.runtime.HealOnlyMode;
 
 /**
  * Validated pair of profiles that share one game login on two emulators.
@@ -68,6 +69,10 @@ public final class SharedLoginPair {
             AccountDescriptor self,
             Function<Long, AccountDescriptor> lookup) {
         if (self == null || self.getId() == null) {
+            return Optional.empty();
+        }
+        // Heal-only launches do not wait for a shared-login handshake.
+        if (HealOnlyMode.enabled()) {
             return Optional.empty();
         }
         Long peerId = self.getSharedLoginPeerProfileId();
