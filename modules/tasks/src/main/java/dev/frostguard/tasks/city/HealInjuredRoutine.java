@@ -26,10 +26,11 @@ import dev.frostguard.vision.convert.GameTimeUtils;
  * Heals while the Heal Injured dialog stays open.
  * Heal and Help share the right dialog button. One interior tap is locked
  * and repeated until the dialog closes or the bot stops.
- * A timed heal is cancelled with the red minus. Selected counts are reduced
- * from the observed seconds per troop so the next heal fits the instant window.
- * Troop Healing Speedup is closed with the X, then the heal is cancelled and
- * troops are reduced. Finish, Use, and Quick Use are never tapped.
+ * Healing is finished with alliance Help. Troop Healing Speedup spends
+ * speedups, so that window is left with one ESC. A second ESC would close
+ * Heal Injured. After the heal dialog is back, the red minus cancels the heal
+ * and selected counts are reduced so the next heal fits the instant window.
+ * Finish, Use, and Quick Use are never tapped.
  */
 public class HealInjuredRoutine extends DelayedTask {
 
@@ -50,6 +51,8 @@ public class HealInjuredRoutine extends DelayedTask {
     private static final AreaData HEALING_AREA = AreaData.of(100, 730, 280, 810);
     private static final AreaData CANCEL_AREA = AreaData.of(540, 720, 640, 810);
     private static final AreaData TIMER_AREA = AreaData.of(390, 746, 548, 782);
+    /** Idle Heal button estimated timer on a 720x1280 frame. */
+    private static final AreaData IDLE_TIMER_AREA = AreaData.of(534, 846, 666, 886);
     /**
      * Right Heal/Help button on the idle 720x1280 dialog. Help occupies the
      * same control while a heal is running, so the locked tap stays inside it.
@@ -60,7 +63,6 @@ public class HealInjuredRoutine extends DelayedTask {
     private static final AreaData CONFIRM_TAP_AREA = AreaData.of(250, 680, 470, 770);
     /** Troop Healing Speedup title measured on a live 720x1280 frame. */
     private static final AreaData SPEEDUP_AREA = AreaData.of(60, 200, 520, 360);
-    private static final AreaData SPEEDUP_CLOSE_AREA = AreaData.of(628, 220, 672, 260);
 
     private static final int COUNT_LEFT = 522;
     private static final int COUNT_RIGHT = 608;
@@ -153,17 +155,6 @@ public class HealInjuredRoutine extends DelayedTask {
                     return;
                 }
                 if (healingVisible()) {
-                    if (!handleActiveHeal(round)) {
-                        retryScheduled = sessionOpen();
-                        return;
-                    }
-                    if (speedupVisible() || !windowOpen()) {
-                        continue;
-                    }
-                    Duration remaining = readHealTimer();
-                    if (timerRequiresCancel(remaining)) {
-                        continue;
-                    }
                     if (!tapLockedHealHelp(round)) {
                         retryScheduled = sessionOpen();
                         return;
@@ -237,10 +228,6 @@ public class HealInjuredRoutine extends DelayedTask {
         return reduced;
     }
 
-    static boolean timerRequiresCancel(Duration remaining) {
-        return remaining != null && remaining.getSeconds() > INSTANT_SECONDS;
-    }
-
     static LocalDateTime nextCheckAt(LocalDateTime now) {
         return now.plusMinutes(POLL_MINUTES);
     }
@@ -268,11 +255,12 @@ public class HealInjuredRoutine extends DelayedTask {
 
     private boolean handleSpeedupWindow(int round) {
         logInfo("Heal Injured speedup window on round " + round
-                + " — close it, cancel, and reduce troops");
-        tapInside(SPEEDUP_CLOSE_AREA);
+                + " — ESC once, cancel with the red minus, and reduce troops");
+        pressBack();
         sleepTask(AFTER_CANCEL_MS);
         if (speedupVisible()) {
-            tapInside(SPEEDUP_CLOSE_AREA);
+            // Still on Troop Healing Speedup, so a second ESC cannot close Heal Injured.
+            pressBack();
             sleepTask(AFTER_CANCEL_MS);
         }
         if (speedupVisible() || !waitForWindow()) {
@@ -281,31 +269,32 @@ public class HealInjuredRoutine extends DelayedTask {
             scheduleRetry("speedup window did not close");
             return false;
         }
-        Duration remaining = readHealTimer();
-        if (remaining == null) {
-            logWarning("Heal Injured speedup closed but the heal timer was unreadable; "
-                    + "cancelling anyway. " + diagnosticSnapshot("speedup-timer"));
-            remaining = Duration.ofSeconds(INSTANT_SECONDS + 1);
+        if (healingVisible() || locateCancelMinus() != null) {
+            Duration remaining = readHealTimer();
+            if (remaining == null) {
+                logWarning("Heal Injured speedup closed but the heal timer was unreadable; "
+                        + diagnosticSnapshot("speedup-timer"));
+                scheduleRetry("speedup heal timer unreadable");
+                return false;
+            }
+            logInfo("Heal Injured alliance Help was not enough — cancel, reduce, and heal again");
+            return cancelAndReduce(remaining);
         }
-        return cancelAndReduce(remaining);
-    }
-
-    private boolean handleActiveHeal(int round) {
-        Duration remaining = readHealTimer();
-        if (remaining == null) {
-            logWarning("Heal Injured timer unreadable on round " + round
-                    + "; leaving the heal running. " + diagnosticSnapshot("timer-unreadable"));
-            sleepTask(SETTLE_MS);
-            return windowOpen();
+        Duration idleTimer = readIdleHealTimer();
+        if (idleTimer == null) {
+            logWarning("Heal Injured speedup closed on an idle dialog but the Heal timer was unreadable; "
+                    + diagnosticSnapshot("speedup-idle-timer"));
+            scheduleRetry("idle heal timer unreadable after speedup");
+            return false;
         }
-        if (!timerRequiresCancel(remaining)) {
-            logInfo("Heal Injured timer " + remaining.getSeconds()
-                    + "s is within the instant window — waiting");
-            return true;
+        logInfo("Heal Injured speedup closed on an idle dialog — reducing troops for "
+                + formatTimer(idleTimer));
+        interruptTapLock();
+        if (!reduceSelectedCounts(idleTimer)) {
+            scheduleRetry("troop counts could not be reduced");
+            return false;
         }
-        logInfo("Heal Injured timer " + formatTimer(remaining)
-                + " is not instant — cancel, reduce, and heal again");
-        return cancelAndReduce(remaining);
+        return true;
     }
 
     private boolean cancelAndReduce(Duration remaining) {
@@ -583,6 +572,17 @@ public class HealInjuredRoutine extends DelayedTask {
         return durationHelper.attemptRecognition(
                 TIMER_AREA.topLeft(),
                 TIMER_AREA.bottomRight(),
+                3,
+                150L,
+                CommonOCRSettings.MARCH_QUEUE_TIMER_SETTINGS,
+                GameTimeUtils::isAcceptedFormat,
+                GameTimeUtils::parseDuration);
+    }
+
+    private Duration readIdleHealTimer() {
+        return durationHelper.attemptRecognition(
+                IDLE_TIMER_AREA.topLeft(),
+                IDLE_TIMER_AREA.bottomRight(),
                 3,
                 150L,
                 CommonOCRSettings.MARCH_QUEUE_TIMER_SETTINGS,

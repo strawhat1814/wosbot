@@ -20,18 +20,21 @@
    then Heal again.
 8. The locked point is kept until the dialog closes or the bot stops. A cancel
    interrupts the heal and the next lock uses a new point inside the button.
-9. If healing is already running and the timer is longer than 5 seconds, tap the
-   round red minus, compute seconds per selected troop from that timer, keep only
-   enough troops for a heal of about 5 seconds, and tap Heal. Help is not tapped
-   first on that long timer.
-10. A timer of 5 seconds or less is treated as instant and is left running while
-    Help is tapped.
+9. The Heal button timer is how long the current selection will take. Tapping
+   Heal turns that button into Help. Alliance Help is the intended finish.
+10. A remaining timer of 5 seconds or less is treated as instant and is left
+    running while Help is tapped.
 11. After alliance Help is used up, the same right button can become **Speedup**.
-    A locked tap then opens **Troop Healing Speedup**. Rapid taps stop as soon as
-    that window is visible. The routine closes it with the X, never taps Finish,
-    Use, or Quick Use, then cancels the heal and reduces troops. After cancel, a
-    "Troop(s) healed" toast can hide the Heal Injured title for a moment; the
-    routine waits for the title before reducing counts.
+    A locked tap then opens **Troop Healing Speedup**, which spends speedups.
+    Rapid taps stop as soon as that window is visible. The routine presses ESC
+    once to leave that window. A second ESC is sent only while the speedup title
+    is still visible, because ESC twice on Heal Injured closes the dialog. It
+    never taps Finish, Use, or Quick Use. Back on Heal Injured, the round red
+    minus cancels the heal, troops are reduced from the observed seconds per
+    troop, and Heal is tapped again. After cancel, a "Troop(s) healed" toast can
+    hide the Heal Injured title for a moment; the routine waits for the title
+    before reducing counts. If the dialog is already idle after ESC, troops are
+    still reduced from the Heal button timer.
 12. **Finish** is never tapped.
 13. Initialize leaves an already open Heal Injured dialog or Troop Healing
     Speedup window in place. Shared-login handshake still runs when that dialog

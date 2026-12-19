@@ -5,7 +5,6 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-import java.time.Duration;
 import java.time.LocalDateTime;
 
 import org.junit.jupiter.api.Test;
@@ -26,14 +25,6 @@ class HealInjuredRoutineTest {
                 HealInjuredRoutine.reducedCounts(new int[] {1}, 40, 5));
         assertArrayEquals(new int[] {600, 0},
                 HealInjuredRoutine.reducedCounts(new int[] {600, 0}, 4, 5));
-    }
-
-    @Test
-    void cancelsOnlyWhenTheTimerIsLongerThanFiveSeconds() {
-        assertTrue(HealInjuredRoutine.timerRequiresCancel(Duration.ofSeconds(22 * 60 + 18)));
-        assertFalse(HealInjuredRoutine.timerRequiresCancel(Duration.ofSeconds(5)));
-        assertFalse(HealInjuredRoutine.timerRequiresCancel(Duration.ZERO));
-        assertFalse(HealInjuredRoutine.timerRequiresCancel(null));
     }
 
     @Test
