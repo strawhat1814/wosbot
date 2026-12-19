@@ -910,6 +910,10 @@ private void manageJoinRallies(int freeMarches) {
         // signals and abort to the next plus-icon immediately.
         sleepTask(350);
 
+        if (isAllianceWarUiOpen()) {
+            logInfo(routineLogBearTrapLine("Rally join confirmed by War title after Deploy"));
+            return true;
+        }
         if (deploymentHelper.isMarchQueueFull()) {
             logWarning(routineLogBearTrapLine(
                     "March queue full popup after Deploy; aborting join and leaving the rally UI"));
@@ -938,8 +942,19 @@ private void manageJoinRallies(int freeMarches) {
             return false;
         }
 
-        logInfo(routineLogBearTrapLine("Rally join Deploy accepted"));
-        return true;
+        logWarning(routineLogBearTrapLine(
+                "Deploy left the formation screen, but War title was not confirmed"));
+        return false;
+    }
+
+    private boolean isAllianceWarUiOpen() {
+        ImageSearchResultData title = templateSearchHelper.locatePattern(
+                ALLIANCE_WAR_TITLE,
+                SearchConfig.builder()
+                        .withThreshold(90)
+                        .withMaxAttempts(2)
+                        .build());
+        return title.isFound();
     }
 
     private void abortJoinFormationScreen() {

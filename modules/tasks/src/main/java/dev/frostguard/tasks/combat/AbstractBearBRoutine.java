@@ -11,6 +11,7 @@ import static dev.frostguard.api.configs.ConfigurationKeyEnum.BEAR_TRAP_RALLY_FL
 import static dev.frostguard.api.configs.ConfigurationKeyEnum.BEAR_TRAP_RECALL_TROOPS_BOOL;
 import static dev.frostguard.api.configs.TemplatesEnum.ALLIANCE_TERRITORY_BUTTON;
 import static dev.frostguard.api.configs.TemplatesEnum.ALLIANCE_WAR_BUTTON;
+import static dev.frostguard.api.configs.TemplatesEnum.ALLIANCE_WAR_TITLE;
 import static dev.frostguard.api.configs.TemplatesEnum.BEAR_DEPLOY_BUTTON;
 import static dev.frostguard.api.configs.TemplatesEnum.BEAR_HUNT_IS_RUNNING;
 import static dev.frostguard.api.configs.TemplatesEnum.BEAR_JOIN_PLUS_ICON;
@@ -73,6 +74,8 @@ abstract class AbstractBearBRoutine extends DelayedTask {
     private static final int MAX_GATHER_RECALL_ATTEMPTS = 120;
     private static final int INSIDE_RETRY_SECONDS = 20;
     private static final int WAR_TAB_REFRESH_SETTLE_MS = 500;
+    private static final int WAR_TITLE_THRESHOLD = 90;
+    private static final int WAR_TITLE_RETRIES = 2;
     private static final DateTimeFormatter DISPLAY = DateTimeFormatter.ofPattern("dd-MM-yyyy HH:mm");
 
     private static final PointData ALLIANCE_BUTTON_TL = new PointData(493, 1187);
@@ -456,8 +459,12 @@ abstract class AbstractBearBRoutine extends DelayedTask {
         tapInside(deploy);
         sleepTask(350);
 
-        // Only leave via Back on an explicit fail dialog. Do not Back after a
-        // successful Deploy — that can cancel the join march mid-send.
+        // A successful join returns to the War list. Deploy disappearing alone is
+        // not enough: that also happens when War is closed onto World.
+        if (isAllianceWarUiOpen()) {
+            logInfo(logLine("Rally join confirmed by War title after Deploy"));
+            return true;
+        }
         if (deploymentHelper.isMarchQueueFull()) {
             logWarning(logLine("March queue full after Deploy; aborting join"));
             abortJoinFormationScreen();
@@ -476,8 +483,8 @@ abstract class AbstractBearBRoutine extends DelayedTask {
             abortJoinFormationScreen();
             return false;
         }
-        logInfo(logLine("Rally join Deploy accepted"));
-        return true;
+        logWarning(logLine("Deploy left the formation screen, but War title was not confirmed"));
+        return false;
     }
 
     /** Mode A-style: one join attempt this visit; Join's 5s reschedule retries OCR. */
@@ -666,29 +673,56 @@ abstract class AbstractBearBRoutine extends DelayedTask {
         return true;
     }
 
+    protected boolean isAllianceWarUiOpen() {
+        ImageSearchResultData title = templateSearchHelper.locatePattern(
+                ALLIANCE_WAR_TITLE,
+                SearchConfig.builder()
+                        .withThreshold(WAR_TITLE_THRESHOLD)
+                        .withMaxAttempts(WAR_TITLE_RETRIES)
+                        .withArea(CommonGameAreas.ALLIANCE_WAR_TITLE_AREA)
+                        .build());
+        return title.isFound();
+    }
+
     /**
-     * Re-open Alliance War when the home War button is visible (War was closed /
-     * dumped to World). Home War hidden means War UI is already up.
+     * Prove Alliance War is open before any Solo/Rally tap. The home War icon
+     * also appears on World, so a missing icon is not treated as War UI.
      */
-    protected void ensureAllianceWarOpen() {
-        ImageSearchResultData warButton = templateSearchHelper.locatePattern(
-                GAME_HOME_WAR,
-                SearchConfig.builder().withThreshold(90).withMaxAttempts(1).build());
-        if (!warButton.isFound()) {
-            return;
+    protected boolean ensureAllianceWarOpen() {
+        boolean titleFound = isAllianceWarUiOpen();
+        ImageSearchResultData warButton = ImageSearchResultData.miss();
+        if (!titleFound) {
+            warButton = templateSearchHelper.locatePattern(
+                    GAME_HOME_WAR,
+                    SearchConfig.builder().withThreshold(90).withMaxAttempts(1).build());
         }
-        logInfo(logLine("War closed; re-opening before Solo→Rally"));
-        tapInside(warButton);
-        sleepTask(800);
+        AllianceWarUiGuard.State state = AllianceWarUiGuard.decide(titleFound, warButton.isFound());
+        if (state == AllianceWarUiGuard.State.OPEN) {
+            return true;
+        }
+        if (state == AllianceWarUiGuard.State.REOPEN) {
+            logInfo(logLine("War title missing; re-opening from home War button"));
+            tapInside(warButton);
+            sleepTask(800);
+            if (isAllianceWarUiOpen()) {
+                return true;
+            }
+            logWarning(logLine("War title still missing after re-opening; skipping War tab taps"));
+            return false;
+        }
+        logWarning(logLine("War title and home War button both missing; skipping War tab taps"));
+        return false;
     }
 
     /**
      * Leave Rally (Solo) then return (Rally) so the list rebuilds with the next
      * joinable row on top. Re-tapping Rally alone does not refresh.
-     * Always confirm War is open first so Solo/Rally never run on World.
+     * Solo/Rally taps run only after the War title is confirmed.
      */
     protected void refreshWarRallyListViaSoloTab() {
-        ensureAllianceWarOpen();
+        if (!ensureAllianceWarOpen()) {
+            return;
+        }
         logInfo(logLine("Refreshing War list via Solo→Rally tabs"));
         tapInside(CommonGameAreas.ALLIANCE_WAR_SOLO_TAB, 1, WAR_TAB_REFRESH_SETTLE_MS);
         sleepTask(WAR_TAB_REFRESH_SETTLE_MS);
@@ -753,21 +787,20 @@ abstract class AbstractBearBRoutine extends DelayedTask {
      * or the trap window ends. Free-march OCR is not used to leave early.
      */
     protected void openWarAndJoinUntilOwnOrWindowEnd() {
-        ImageSearchResultData warButton = templateSearchHelper.locatePattern(
-                GAME_HOME_WAR,
-                SearchConfig.builder().withThreshold(90).withMaxAttempts(TEMPLATE_RETRIES).build());
-        if (!warButton.isFound()) {
-            logWarning(logLine("War button not found; skipping join pass"));
+        if (!ensureAllianceWarOpen()) {
+            logWarning(logLine("War UI not confirmed; skipping join pass"));
             return;
         }
-        logInfo(logLine("Entering war section; Solo→Rally until Own or window end"));
-        tapInside(warButton);
-        sleepTask(800);
+        logInfo(logLine("War title confirmed; joining visible + until Own or window end"));
 
         while (windowStillOpen()) {
             checkPreemption();
             if (callOwnRally && shouldLaunchOwnNow() && session != null && session.shouldJoinYieldToOwn()) {
                 logInfo(logLine("Own rally due; leaving War to yield"));
+                break;
+            }
+            if (!ensureAllianceWarOpen()) {
+                logWarning(logLine("War UI lost during join pass; stopping Solo→Rally"));
                 break;
             }
 
@@ -781,10 +814,13 @@ abstract class AbstractBearBRoutine extends DelayedTask {
                 if (session != null) {
                     session.incrementJoinsOk();
                 }
-            } else if (session != null) {
+                // Stay on War and take the next visible + instead of refreshing.
+                continue;
+            }
+            if (session != null) {
                 session.incrementJoinsFailed();
             }
-            // Success or soft fail (formation/march): Solo→Rally for the next row.
+            // Soft fail: refresh so a filled or blocked row does not stay on top.
             refreshWarRallyListViaSoloTab();
         }
         navigationHelper.ensureCorrectScreenLocation(LaunchPoint.ANY);

@@ -13,4 +13,11 @@ class TemplatesEnumTest {
                 TemplatesEnum.GAME_HOME_BOTTOM_BAR_BACKPACK_BUTTON.resourcePath());
     }
 
+    @Test
+    void mapsAllianceWarTitleToShippedAssetName() {
+        assertEquals(
+                "/templates/alliance/allianceWarTitle.png",
+                TemplatesEnum.ALLIANCE_WAR_TITLE.resourcePath());
+    }
+
 }

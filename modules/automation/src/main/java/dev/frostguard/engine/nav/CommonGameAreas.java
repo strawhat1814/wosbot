@@ -223,6 +223,8 @@ public final class CommonGameAreas {
     // War list tabs (720x1280). Measured 2026-10-28; Solo↔Rally refresh uses both.
     public static final AreaData ALLIANCE_WAR_RALLY_TAB            = region(48, 99, 210, 146);
     public static final AreaData ALLIANCE_WAR_SOLO_TAB             = region(276, 103, 442, 147);
+    // Back arrow + "War" title. Present only while Alliance War is open; the home War icon is not.
+    public static final AreaData ALLIANCE_WAR_TITLE_AREA           = region(0, 0, 220, 90);
     public static final AreaData ALLIANCE_AUTOJOIN_MENU_BUTTON     = region(260, 1200, 450, 1240);
     public static final AreaData ALLIANCE_AUTOJOIN_DISABLE_BUTTON  = region(120, 1069, 249, 1122);
 
