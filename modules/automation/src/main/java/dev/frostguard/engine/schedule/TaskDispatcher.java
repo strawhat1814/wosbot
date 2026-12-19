@@ -132,13 +132,16 @@ public class TaskDispatcher implements PreemptionListener, StaminaChangeListener
         StaminaService.getServices().addStaminaChangeListener(this);
 
         // install global preemption and injection rules
-        monitor.registerRule(new dev.frostguard.engine.schedule.preempt.BearTrapPreemptionRule());
-        monitor.registerRule(new dev.frostguard.engine.schedule.preempt.GatherDeployPreemptionRule());
-        monitor.registerRule(new dev.frostguard.engine.schedule.preempt.ManualRallyJoinPreemptionRule());
-        monitor.registerRule(new dev.frostguard.engine.schedule.preempt.FeastEventPreemptionRule());
-        monitor.registerRule(new dev.frostguard.engine.schedule.preempt.HealInjuredPreemptionRule());
-        monitor.registerInjectionRule(new dev.frostguard.engine.schedule.inject.HelpAllianceInjectionRule());
-        monitor.registerInjectionRule(new dev.frostguard.engine.schedule.inject.FurnaceUpgradeInjectionRule());
+        if (dev.frostguard.api.runtime.HealOnlyMode.enabled()) {
+            monitor.registerRule(new dev.frostguard.engine.schedule.preempt.HealInjuredPreemptionRule());
+        } else {
+            monitor.registerRule(new dev.frostguard.engine.schedule.preempt.BearTrapPreemptionRule());
+            monitor.registerRule(new dev.frostguard.engine.schedule.preempt.GatherDeployPreemptionRule());
+            monitor.registerRule(new dev.frostguard.engine.schedule.preempt.ManualRallyJoinPreemptionRule());
+            monitor.registerRule(new dev.frostguard.engine.schedule.preempt.FeastEventPreemptionRule());
+            monitor.registerInjectionRule(new dev.frostguard.engine.schedule.inject.HelpAllianceInjectionRule());
+            monitor.registerInjectionRule(new dev.frostguard.engine.schedule.inject.FurnaceUpgradeInjectionRule());
+        }
 
         LoggingService.obtain().emit(TpMessageSeverityEnum.INFO, "TaskDispatcher", "-", "Launching all queues");
         log.info("Launching all queues");

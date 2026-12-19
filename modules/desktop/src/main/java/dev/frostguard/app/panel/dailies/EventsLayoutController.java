@@ -10,6 +10,7 @@ import javafx.scene.control.ComboBox;
 import javafx.scene.control.Label;
 import javafx.scene.control.TextField;
 import javafx.scene.control.Tooltip;
+import javafx.scene.layout.VBox;
 
 public class EventsLayoutController extends AbstractProfileController {
 
@@ -28,12 +29,24 @@ public class EventsLayoutController extends AbstractProfileController {
     private Label labelDateTimeError;
 
     @FXML
+    private VBox healInjuredCard;
+
+    @FXML
     private void initialize() {
         fillFlagOptions();
+        showHealInjuredOnlyInHealMode();
         registerConfigurationFields();
         wireEnablementRules();
         prepareActivationTimeField();
         initializeChangeEvents();
+    }
+
+    private void showHealInjuredOnlyInHealMode() {
+        boolean healOnly = dev.frostguard.api.runtime.HealOnlyMode.enabled();
+        if (healInjuredCard != null) {
+            healInjuredCard.setVisible(healOnly);
+            healInjuredCard.setManaged(healOnly);
+        }
     }
 
     private void fillFlagOptions() {

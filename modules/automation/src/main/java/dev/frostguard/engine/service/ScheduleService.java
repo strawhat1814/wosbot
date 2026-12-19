@@ -493,6 +493,12 @@ public class ScheduleService {
 			affectedTasks.forEach(type -> evictTask(account.getId(), type));
 			return;
 		}
+		affectedTasks = affectedTasks.stream()
+				.filter(dev.frostguard.api.runtime.HealOnlyMode::allows)
+				.toList();
+		if (affectedTasks.isEmpty()) {
+			return;
+		}
 
 		Map<Integer, DailyTaskStatusData> progressByType = safeProgress(account.getId()).stream()
 				.filter(row -> row != null)
@@ -539,11 +545,16 @@ public class ScheduleService {
 
 		configDrivenFactories(account).forEach((configKey, factories) -> {
 			if (Boolean.TRUE.equals(account.getConfig(configKey, Boolean.class))) {
-				factories.stream().map(Supplier::get).forEach(task -> enqueuePlannedTask(account, queue, task, progressByType));
+				factories.stream()
+						.map(Supplier::get)
+						.filter(task -> task != null && dev.frostguard.api.runtime.HealOnlyMode.allows(task.getTpTask()))
+						.forEach(task -> enqueuePlannedTask(account, queue, task, progressByType));
 			}
 		});
 
-		addCustomTasks(account, queue, progress);
+		if (!dev.frostguard.api.runtime.HealOnlyMode.enabled()) {
+			addCustomTasks(account, queue, progress);
+		}
 	}
 
 	private DelayedTask startupTaskFor(AccountDescriptor account) {

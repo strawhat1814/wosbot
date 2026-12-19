@@ -20,7 +20,8 @@ public class HealInjuredPreemptionRule implements PreemptionRule {
     static final PointData TITLE_BR = new PointData(540, 310);
 
     static boolean isEnabled(AccountDescriptor profile) {
-        return Boolean.TRUE.equals(
+        return dev.frostguard.api.runtime.HealOnlyMode.enabled()
+                && Boolean.TRUE.equals(
                 profile.getConfig(ConfigurationKeyEnum.HEAL_INJURED_BOOL, Boolean.class));
     }
 

@@ -440,7 +440,8 @@ public class HealInjuredRoutine extends DelayedTask {
     }
 
     private boolean enabled() {
-        return Boolean.TRUE.equals(
+        return dev.frostguard.api.runtime.HealOnlyMode.enabled()
+                && Boolean.TRUE.equals(
                 profile.getConfig(ConfigurationKeyEnum.HEAL_INJURED_BOOL, Boolean.class));
     }
 

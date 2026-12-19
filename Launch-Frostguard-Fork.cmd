@@ -13,6 +13,14 @@ if not errorlevel 1 (
   exit /b 1
 )
 
+powershell -NoProfile -ExecutionPolicy Bypass -Command ^
+  "if (Get-CimInstance Win32_Process -ErrorAction SilentlyContinue |" ^
+  " Where-Object { $_.Name -match '^java(w)?\.exe$' -and $_.CommandLine -match 'frostguard.workspace=.*heal-only' }) { exit 2 }"
+if errorlevel 2 (
+  echo Heal-only Frostguard is still running. Close it before launching the farming fork.
+  exit /b 1
+)
+
 rem Do not pass frostguard.watcher.launcher here: the Nightly path has spaces and
 rem javafx:run splits it into a fake main class. Watcher is started by
 rem "Start Frostguard FROM FORK.cmd" (or Start-Frostguard-Fork-Watcher.cmd).

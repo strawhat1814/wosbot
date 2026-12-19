@@ -19,6 +19,8 @@
 	<properties>
 		<frostguard.run.channel>development</frostguard.run.channel>
 		<frostguard.run.workspace>${maven.multiModuleProjectDirectory}/.frostguard-dev</frostguard.run.workspace>
+		<frostguard.run.heal.only>false</frostguard.run.heal.only>
+		<frostguard.run.heal.source>${user.home}/.frostguard/workspaces/nightly/default-repaired</frostguard.run.heal.source>
 		<!-- Empty default: TelegramWatcherLauncher falls back to source bat / workspace config -->
 		<frostguard.watcher.launcher></frostguard.watcher.launcher>
 	</properties>
@@ -161,6 +163,8 @@
 						<option>--enable-native-access=ALL-UNNAMED</option>
 						<option>-Dfrostguard.channel=${frostguard.run.channel}</option>
 						<option>-Dfrostguard.workspace=${frostguard.run.workspace}</option>
+						<option>-Dfrostguard.heal.only=${frostguard.run.heal.only}</option>
+						<option>-Dfrostguard.heal.source.workspace=${frostguard.run.heal.source}</option>
 						<option>-Dfrostguard.watcher.launcher=${frostguard.watcher.launcher}</option>
 					</options>
 				</configuration>

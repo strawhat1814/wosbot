@@ -196,6 +196,10 @@ public class InitializeRoutine extends DelayedTask {
 		ensureGameInstalled();
 		ensureGameRunning();
 
+		if (acceptOpenHealInjuredWindow()) {
+			return;
+		}
+
 		SharedLoginPair sharedPair = SharedLoginPair.resolve(
 				profile,
 				id -> ProfileService.obtain().fetchAllAccounts().stream()
@@ -425,6 +429,11 @@ public class InitializeRoutine extends DelayedTask {
 		boolean homeScreenFound = false;
 
 		while (attempts < MAX_HOME_SCREEN_ATTEMPTS) {
+			if (healInjuredWindowOpen()) {
+				lastVerifiedStartupState = "Heal Injured window";
+				logInfo("Heal Injured is open — leaving the dialog for healing.");
+				return true;
+			}
 			if (searchForHomeScreen()) {
 				homeScreenFound = true;
 				lastVerifiedStartupState = "home/world screen";
@@ -887,6 +896,32 @@ public class InitializeRoutine extends DelayedTask {
 	 * 
 	 * @return true if home or world screen is found, false otherwise
 	 */
+	private boolean acceptOpenHealInjuredWindow() {
+		if (!healInjuredWindowOpen()) {
+			return false;
+		}
+		logInfo("Heal Injured is open — skipping home navigation so the dialog stays open.");
+		handleInitializationSuccess();
+		return true;
+	}
+
+	private boolean healInjuredWindowOpen() {
+		if (!dev.frostguard.api.runtime.HealOnlyMode.enabled()) {
+			return false;
+		}
+		try {
+			ImageSearchResultData title = emuManager.locatePattern(
+					EMULATOR_NUMBER,
+					TemplatesEnum.HEAL_INJURED_TITLE,
+					new PointData(180, 200),
+					new PointData(540, 310),
+					85);
+			return title != null && title.isFound();
+		} catch (Exception ignored) {
+			return false;
+		}
+	}
+
 	private boolean searchForHomeScreen() {
 		RawImageData frame = captureStartupFrame("home/world pattern inspection");
 		ImageSearchResultData home = emuManager.locatePattern(

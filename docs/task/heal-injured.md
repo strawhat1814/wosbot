@@ -2,14 +2,20 @@
 
 ## Behaviour
 
-1. Off until the profile Events toggle **Heal Injured** is enabled.
-2. When enabled, runs only while the **Heal Injured** title is open on a monitored profile.
-3. Closing the dialog stops the routine. The routine does not reopen the dialog.
-4. If healing is already running and the timer is longer than 5 seconds, tap the
+1. Farming launches hide Heal Injured and do not watch or run it.
+2. The heal-only launcher uses workspace `nightly/heal-only`. Its profiles only
+   run Initialize and Heal Injured.
+3. Heal Injured runs only while the **Heal Injured** title is open.
+4. Closing the dialog stops the routine. The routine does not reopen the dialog.
+5. If healing is already running and the timer is longer than 5 seconds, tap the
    round red minus, compute seconds per selected troop from that timer, keep only
    enough troops for a heal of about 5 seconds, and tap Heal.
-5. A timer of 5 seconds or less is treated as instant and is left running.
-6. **Finish** is never tapped.
+6. A timer of 5 seconds or less is treated as instant and is left running.
+7. **Finish** is never tapped.
+8. Initialize leaves an already open Heal Injured dialog in place.
+
+The farming app and the heal-only app share emulators, so only one of them
+should run at a time.
 
 The cancel-confirm dialog was not captured on a live frame. Confirm is tapped
 only when the healing label remains and the dialog text contains Confirm.

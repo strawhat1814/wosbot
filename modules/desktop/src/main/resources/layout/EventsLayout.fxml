@@ -20,14 +20,14 @@
         <VBox maxWidth="Infinity" maxHeight="Infinity" styleClass="task-page-root">
 
             <!-- Heal Injured (window-gated) -->
-            <VBox styleClass="content-card">
+            <VBox fx:id="healInjuredCard" styleClass="content-card">
                 <HBox styleClass="header-green" maxWidth="Infinity" alignment="CENTER_LEFT">
                     <CheckBox text="Heal Injured" style="-fx-font-weight: bold;"
                               mnemonicParsing="false" fx:id="checkBoxHealInjured" />
                 </HBox>
                 <VBox styleClass="task-section-inner">
                     <Label wrapText="true" styleClass="task-card-description"
-                           text="Off until you enable it. When on, and only while Heal Injured is open, heal. If the heal shows a timer, tap the red minus, reduce troops from the seconds each troop needs, and heal again. Closing the window stops. Never taps Finish." />
+                           text="Only this heal app runs this. While Heal Injured is open, heal. If the heal shows a timer, tap the red minus, reduce troops from the seconds each troop needs, and heal again. Closing the window stops. Never taps Finish." />
                 </VBox>
             </VBox>
 

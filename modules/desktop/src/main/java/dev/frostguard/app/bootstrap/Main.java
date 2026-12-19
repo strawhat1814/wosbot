@@ -116,6 +116,7 @@ public class Main {
         } catch (Exception ignored) {
         }
         TaskRegistrations.initialize();
+        dev.frostguard.engine.service.HealOnlyProfileSeeder.seedIfEmpty();
         try {
             AnalyticsService.getInstance().trackAppLaunched(headless);
         } catch (Exception ignored) {

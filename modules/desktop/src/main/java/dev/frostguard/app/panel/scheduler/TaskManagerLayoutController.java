@@ -331,16 +331,19 @@ public class TaskManagerLayoutController implements ProfileDataChangeListener {
 		taskManagerActionController.loadDailyTaskStatus(profile.getId(), statuses -> {
 			List<TaskManagerAux> list = new ArrayList<>();
 			for (TpDailyTaskEnum task : TpDailyTaskEnum.values()) {
-				if (task != TpDailyTaskEnum.CUSTOM_TASK) {
+				if (task != TpDailyTaskEnum.CUSTOM_TASK
+						&& dev.frostguard.api.runtime.HealOnlyMode.allows(task)) {
 					list.add(createTaskAux(profile.getId(), task, task.getName(), null, statuses));
 				}
 			}
-			CustomTaskService.getInstance().getEnabledTasks().forEach(customTask -> list.add(createTaskAux(
-					profile.getId(),
-					TpDailyTaskEnum.CUSTOM_TASK,
-					customTask.getCustomName(),
-					customTask.getClassName(),
-					statuses)));
+			if (!dev.frostguard.api.runtime.HealOnlyMode.enabled()) {
+				CustomTaskService.getInstance().getEnabledTasks().forEach(customTask -> list.add(createTaskAux(
+						profile.getId(),
+						TpDailyTaskEnum.CUSTOM_TASK,
+						customTask.getCustomName(),
+						customTask.getClassName(),
+						statuses)));
+			}
 			list.sort(TASK_AUX_COMPARATOR);
 			Platform.runLater(() -> onListReady.accept(list));
 		});

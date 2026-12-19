@@ -857,12 +857,15 @@ public class TaskGanttOverviewController implements TaskStatusChangeListener, St
 
             for (TpDailyTaskEnum task : TpDailyTaskEnum.values()) {
                 if (task == TpDailyTaskEnum.CUSTOM_TASK) continue;
+                if (!dev.frostguard.api.runtime.HealOnlyMode.allows(task)) continue;
                 collected.add(buildTaskAux(profile.getId(), task, task.getName(), null, statuses, priorMap));
             }
 
-            for (dev.frostguard.engine.service.CustomTaskService.CustomTaskSettings ct : customs) {
-                collected.add(buildTaskAux(profile.getId(), TpDailyTaskEnum.CUSTOM_TASK,
-                        ct.getCustomName(), ct.getClassName(), statuses, priorMap));
+            if (!dev.frostguard.api.runtime.HealOnlyMode.enabled()) {
+                for (dev.frostguard.engine.service.CustomTaskService.CustomTaskSettings ct : customs) {
+                    collected.add(buildTaskAux(profile.getId(), TpDailyTaskEnum.CUSTOM_TASK,
+                            ct.getCustomName(), ct.getClassName(), statuses, priorMap));
+                }
             }
 
             collected = collected.stream().filter(this::isTimelineWorthy).collect(Collectors.toList());
