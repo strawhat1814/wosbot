@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.time.Duration;
 import java.time.LocalDateTime;
 
 import org.junit.jupiter.api.Test;
@@ -39,14 +40,18 @@ class HealInjuredRoutineTest {
     void healHelpTapStaysInsideTheMeasuredRightButton() {
         ImageSearchResultData heal = ImageSearchResultData.hit(576, 834, 96.0, 124, 38);
         AreaData tap = HealInjuredRoutine.buttonTapArea(heal);
-        PointData center = new PointData(
-                (tap.topLeft().getX() + tap.bottomRight().getX()) / 2,
-                (tap.topLeft().getY() + tap.bottomRight().getY()) / 2);
-        assertTrue(HealInjuredRoutine.insideHealHelpButton(center));
+        assertEquals(HealInjuredRoutine.HEAL_HELP_BUTTON_AREA, tap);
         assertTrue(HealInjuredRoutine.insideHealHelpButton(tap.topLeft()));
         assertTrue(HealInjuredRoutine.insideHealHelpButton(tap.bottomRight()));
         assertFalse(HealInjuredRoutine.insideHealHelpButton(new PointData(360, 850)));
-        assertEquals(8, HealInjuredRoutine.RAPID_BURST);
-        assertEquals(90, HealInjuredRoutine.RAPID_DELAY_MS);
+        assertFalse(HealInjuredRoutine.insideHealHelpButton(new PointData(502, 850)));
+        for (int i = 0; i < 200; i++) {
+            assertTrue(HealInjuredRoutine.insideHealHelpButton(HealInjuredRoutine.randomButtonPoint()));
+        }
+        assertEquals(24, HealInjuredRoutine.RAPID_BURST);
+        assertEquals(40, HealInjuredRoutine.RAPID_DELAY_MS);
+        assertTrue(HealInjuredRoutine.instantTimer(Duration.ofSeconds(5)));
+        assertFalse(HealInjuredRoutine.instantTimer(Duration.ofSeconds(6)));
+        assertFalse(HealInjuredRoutine.instantTimer(null));
     }
 }

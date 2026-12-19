@@ -14,27 +14,30 @@
 6. The idle **Heal** label and the healing **Help** label occupy the same right
    dialog button. OCR of that band failed on a live idle frame (`Ea` / `EE`),
    so both labels are identified by template.
-7. The first match picks one random point inside that button. Later taps reuse
-   the same point with radius 0. Delay between those taps is about 90 ms plus
-   the usual upward delay jitter. The same point therefore hits Heal, then Help,
-   then Heal again.
-8. The locked point is kept until the dialog closes or the bot stops. A cancel
-   interrupts the heal and the next lock uses a new point inside the button.
+7. The opening screenshot picks one random pixel inside the shared Heal/Help
+   button. Later taps reuse that same pixel with radius 0. After that first
+   look, a burst of 24 taps is sent with no screenshot between them. Delay
+   after each tap is about 40 ms plus the usual upward delay jitter. A new
+   screenshot is taken only after the burst, to see whether the dialog closed
+   or Troop Healing Speedup opened. The same pixel therefore hits Heal, then
+   Help, then Heal again.
+8. The locked pixel is kept until the dialog closes or the bot stops. Closing
+   the dialog, a click that dismisses it, or a bot stop is the interrupt that
+   picks a new pixel on the next open.
 9. The Heal button timer is how long the current selection will take. Tapping
    Heal turns that button into Help. Alliance Help is the intended finish.
 10. A remaining timer of 5 seconds or less is treated as instant and is left
     running while Help is tapped.
-11. After alliance Help is used up, the same right button can become **Speedup**.
-    A locked tap then opens **Troop Healing Speedup**, which spends speedups.
-    Rapid taps stop as soon as that window is visible. The routine presses ESC
-    once to leave that window. A second ESC is sent only while the speedup title
-    is still visible, because ESC twice on Heal Injured closes the dialog. It
-    never taps Finish, Use, or Quick Use. Back on Heal Injured, the round red
-    minus cancels the heal, troops are reduced from the observed seconds per
-    troop, and Heal is tapped again. After cancel, a "Troop(s) healed" toast can
-    hide the Heal Injured title for a moment; the routine waits for the title
-    before reducing counts. If the dialog is already idle after ESC, troops are
-    still reduced from the Heal button timer.
+11. After alliance Help is used up, Heal and Help templates stop matching. The
+    routine does not tap the Speedup label. If **Troop Healing Speedup** is
+    already open, it presses ESC once to leave that window. A second ESC is
+    sent only while the speedup title is still visible, because ESC twice on
+    Heal Injured closes the dialog. It never taps Finish, Use, or Quick Use.
+    Back on Heal Injured, the round red minus cancels a timed heal. Troop
+    counts are not edited automatically; the routine waits until the operator
+    lowers them and the Heal timer is 5 seconds or less. After cancel, a
+    "Troop(s) healed" toast can hide the Heal Injured title for a moment; the
+    routine waits for the title before reading the timer again.
 12. **Finish** is never tapped.
 13. Initialize leaves an already open Heal Injured dialog or Troop Healing
     Speedup window in place. Heal-only does not run shared-login handshake.

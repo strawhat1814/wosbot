@@ -6,8 +6,7 @@ import dev.frostguard.api.domain.PointData;
 
 /**
  * Remembers the Heal/Help tap for each heal-only profile.
- * The same point is reused until the dialog closes, the bot stops,
- * or a cancel interrupts the heal.
+ * The same point is reused until the dialog closes or the bot stops.
  */
 public final class HealInjuredTapLock {
 
