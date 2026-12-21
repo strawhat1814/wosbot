@@ -9,12 +9,12 @@ import dev.frostguard.api.domain.ImageSearchResultData;
 import dev.frostguard.engine.nav.CommonGameAreas;
 
 /**
- * Troop used/max on a War rally card. Nearly full means at least 90% of troop
- * capacity is already filled, even if the {@code +} is still green.
+ * Troop used/max on a War rally card. A green {@code +} is still worth joining
+ * when the remaining capacity can hold the 120,000-troop join march.
  */
 final class BearRallyTroopFill {
 
-    static final int NEARLY_FULL_PERCENT = 90;
+    static final int JOIN_MARCH_TROOPS = 120_000;
 
     private static final Pattern FILL = Pattern.compile(".*?(\\d[\\d,]*)\\s*/\\s*(\\d[\\d,]*).*");
 
@@ -22,8 +22,12 @@ final class BearRallyTroopFill {
     }
 
     record Fill(int current, int max) {
-        boolean nearlyFull() {
-            return max > 0 && current * 100 >= max * NEARLY_FULL_PERCENT;
+        int remaining() {
+            return Math.max(0, max - current);
+        }
+
+        boolean hasRoomForJoin() {
+            return max > 0 && remaining() >= JOIN_MARCH_TROOPS;
         }
     }
 

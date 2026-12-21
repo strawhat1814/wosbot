@@ -11,11 +11,13 @@ matches a live grey `+` at threshold 90, so joinability is decided by vivid-gree
 pixels on the matched button. Saved frames: a green `+` is accepted; a grey `+`
 matches the template and is rejected; a blue already-joined `+` is not a target.
 
-Troop used/max is read from the same captured frame. If the top green rally is
-at least 90% troop-full and a lower green `+` is visible, Join skips the top row
-and takes the lower one. The next pass looks back at the skipped row. Unreadable
-troop OCR keeps top-first order. Slot count is not the skip signal: a rally can
-be troop-full with free slots, and that state already greys the `+`.
+Troop used/max is read from the same captured frame. Join marches are 120,000
+troops. If the top green rally has less than 120,000 room and a lower green `+`
+is visible, Join skips the top row and takes the lower one. A high-fill rally
+still joins when 120,000 troops fit. The next pass looks back at the skipped
+row. Unreadable troop OCR keeps top-first order. Slot count is not the skip
+signal: a rally can be troop-full with free slots, and that state already greys
+the `+`.
 
 Solo→Rally taps require the Alliance War title (`allianceWarTitle.png`). The
 home War icon is also visible on World, so a missing icon is not proof that War

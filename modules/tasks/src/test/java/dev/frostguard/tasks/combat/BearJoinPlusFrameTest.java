@@ -70,7 +70,7 @@ class BearJoinPlusFrameTest {
         assertTrue(fill.isPresent(), "troop OCR='" + text + "'");
         assertTrue(fill.get().current() == 181190, "troop OCR='" + text + "'");
         assertTrue(fill.get().max() == 1348790, "troop OCR='" + text + "'");
-        assertFalse(fill.get().nearlyFull());
+        assertTrue(fill.get().hasRoomForJoin());
     }
 
     private static ImageSearchResultData firstPlus(RawImageData frame) {

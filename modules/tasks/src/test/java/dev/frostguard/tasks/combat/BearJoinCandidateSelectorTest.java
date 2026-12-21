@@ -13,7 +13,7 @@ import dev.frostguard.api.domain.ImageSearchResultData;
 class BearJoinCandidateSelectorTest {
 
     @Test
-    void keepsTopFirstWhenTheTopRallyIsNotNearlyFull() {
+    void keepsTopFirstWhenTheTopRallyStillHasRoomForTheJoinMarch() {
         ImageSearchResultData top = ImageSearchResultData.hit(640, 390, 99);
         ImageSearchResultData lower = ImageSearchResultData.hit(640, 590, 99);
         ImageSearchResultData chosen = BearJoinCandidateSelector.choose(List.of(
@@ -23,20 +23,30 @@ class BearJoinCandidateSelectorTest {
     }
 
     @Test
-    void skipsNearlyFullTopRallyWhenALowerGreenPlusIsVisible() {
+    void keepsANinetyPercentTopRallyWhenOneHundredTwentyThousandStillFits() {
         ImageSearchResultData top = ImageSearchResultData.hit(640, 390, 99);
         ImageSearchResultData lower = ImageSearchResultData.hit(640, 590, 99);
         ImageSearchResultData chosen = BearJoinCandidateSelector.choose(List.of(
-                candidate(top, 950_000, 1_000_000),
+                candidate(top, 1_659_761, 1_842_260),
+                candidate(lower, 200_000, 1_000_000)));
+        assertEquals(top, chosen);
+    }
+
+    @Test
+    void skipsTopRallyWithoutRoomWhenALowerGreenPlusIsVisible() {
+        ImageSearchResultData top = ImageSearchResultData.hit(640, 390, 99);
+        ImageSearchResultData lower = ImageSearchResultData.hit(640, 590, 99);
+        ImageSearchResultData chosen = BearJoinCandidateSelector.choose(List.of(
+                candidate(top, 1_936_446, 1_964_856),
                 candidate(lower, 200_000, 1_000_000)));
         assertEquals(lower, chosen);
     }
 
     @Test
-    void joinsTheNearlyFullTopRallyWhenItIsTheOnlyGreenPlus() {
+    void joinsTheTopRallyWithoutRoomWhenItIsTheOnlyGreenPlus() {
         ImageSearchResultData top = ImageSearchResultData.hit(640, 390, 99);
         ImageSearchResultData chosen = BearJoinCandidateSelector.choose(List.of(
-                candidate(top, 950_000, 1_000_000)));
+                candidate(top, 1_936_446, 1_964_856)));
         assertEquals(top, chosen);
     }
 

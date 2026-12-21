@@ -726,8 +726,8 @@ abstract class AbstractBearBRoutine extends DelayedTask {
     }
 
     /**
-     * Capture once, keep only green {@code +} rows, then skip a nearly-full top
-     * rally when a lower green {@code +} is visible.
+     * Capture once, keep only green {@code +} rows, then skip a top rally that
+     * cannot hold the 120,000-troop join when a lower green {@code +} is visible.
      */
     private ImageSearchResultData findJoinableGreenPlus() {
         RawImageData frame = emuManager.captureScreen(EMULATOR_NUMBER);
@@ -754,8 +754,10 @@ abstract class AbstractBearBRoutine extends DelayedTask {
             BearJoinCandidateSelector.Candidate top = candidates.stream()
                     .min((left, right) -> Integer.compare(left.plus().getPoint().row(), right.plus().getPoint().row()))
                     .orElse(null);
-            if (top != null && top.plus() != chosen && top.fill().isPresent() && top.fill().get().nearlyFull()) {
-                logInfo(logLine("Skipping nearly-full top rally ("
+            if (top != null && top.plus() != chosen && top.fill().isPresent()
+                    && !top.fill().get().hasRoomForJoin()) {
+                logInfo(logLine("Skipping top rally with "
+                        + top.fill().get().remaining() + " room ("
                         + top.fill().get().current() + "/" + top.fill().get().max()
                         + "); joining lower green +"));
             }

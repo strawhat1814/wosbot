@@ -8,8 +8,9 @@ import dev.frostguard.api.domain.ImageSearchResultData;
 
 /**
  * Alliance join order stays top-first among green {@code +} rows, except a
- * nearly-full top rally is skipped when a lower green {@code +} is visible.
- * After that lower join, the next pass looks back at the skipped row.
+ * top rally without room for the 120,000-troop join is skipped when a lower
+ * green {@code +} is visible. After that lower join, the next pass looks back
+ * at the skipped row.
  */
 final class BearJoinCandidateSelector {
 
@@ -34,7 +35,7 @@ final class BearJoinCandidateSelector {
             return topFirst.get(0).plus();
         }
         for (Candidate candidate : topFirst) {
-            if (candidate.fill().isEmpty() || !candidate.fill().get().nearlyFull()) {
+            if (candidate.fill().isEmpty() || candidate.fill().get().hasRoomForJoin()) {
                 return candidate.plus();
             }
         }

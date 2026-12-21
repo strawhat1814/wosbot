@@ -13,13 +13,35 @@ class BearRallyTroopFillTest {
         var fill = BearRallyTroopFill.parse("181,190/1,348,790").orElseThrow();
         assertEquals(181190, fill.current());
         assertEquals(1348790, fill.max());
-        assertFalse(fill.nearlyFull());
+        assertTrue(fill.hasRoomForJoin());
     }
 
     @Test
-    void marksNinetyPercentTroopFillAsNearlyFull() {
-        var fill = BearRallyTroopFill.parse("1,230,000/1,348,790").orElseThrow();
-        assertTrue(fill.nearlyFull());
+    void keepsAHighFillRallyWhenOneHundredTwentyThousandStillFits() {
+        var fill = BearRallyTroopFill.parse("1,659,761/1,842,260").orElseThrow();
+        assertEquals(182499, fill.remaining());
+        assertTrue(fill.hasRoomForJoin());
+    }
+
+    @Test
+    void joinsWhenRemainingRoomEqualsTheJoinMarch() {
+        var fill = new BearRallyTroopFill.Fill(880_000, 1_000_000);
+        assertEquals(120_000, fill.remaining());
+        assertTrue(fill.hasRoomForJoin());
+    }
+
+    @Test
+    void rejectsARallyWhoseRemainingRoomIsBelowTheJoinMarch() {
+        var fill = BearRallyTroopFill.parse("1,936,446/1,964,856").orElseThrow();
+        assertEquals(28410, fill.remaining());
+        assertFalse(fill.hasRoomForJoin());
+    }
+
+    @Test
+    void rejectsARallyOneTroopShortOfTheJoinMarch() {
+        var fill = new BearRallyTroopFill.Fill(880_001, 1_000_000);
+        assertEquals(119_999, fill.remaining());
+        assertFalse(fill.hasRoomForJoin());
     }
 
     @Test
