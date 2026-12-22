@@ -211,7 +211,11 @@ public class TelegramBotService implements BotStateListener {
      * The {@code text} parameter is already lower-cased and trimmed.
      */
     public void handleTextCommand(long chatId, String text) {
-        if (text.startsWith("/start") || text.startsWith("/startbot") || text.contains("start bot")) {
+        if (text == null) {
+            return;
+        }
+        final String command = text.trim().toLowerCase(Locale.ROOT);
+        if (command.startsWith("/start") || command.startsWith("/startbot") || command.contains("start bot")) {
             if (botCurrentlyRunning) {
                 sendMessage(chatId, "⚙️ Bot is already running.");
             } else {
@@ -220,7 +224,7 @@ public class TelegramBotService implements BotStateListener {
                     sendMessage(chatId, "▶️ Bot started.");
                 });
             }
-        } else if (text.startsWith("/stop") || text.startsWith("/stopbot") || text.contains("stop bot")) {
+        } else if (command.startsWith("/stop") || command.startsWith("/stopbot") || command.contains("stop bot")) {
             if (!botCurrentlyRunning) {
                 sendMessage(chatId, "⏹️ Bot is not currently running.");
             } else {
@@ -234,42 +238,42 @@ public class TelegramBotService implements BotStateListener {
                     }
                 });
             }
-        } else if (text.startsWith("/adbstatus") || text.equals("adbstatus")) {
+        } else if (command.startsWith("/adbstatus") || command.equals("adbstatus")) {
             Thread.ofVirtual().start(() -> handleAdbStatusCommand(chatId));
-        } else if (text.startsWith("/emureboot") || text.startsWith("emureboot")) {
-            Thread.ofVirtual().start(() -> handleEmuRebootCommand(chatId, text));
-        } else if (text.startsWith("/status") || text.equals("status")) {
+        } else if (command.startsWith("/emureboot") || command.startsWith("emureboot")) {
+            Thread.ofVirtual().start(() -> handleEmuRebootCommand(chatId, command));
+        } else if (isStatusCommand(command)) {
             sendMessage(chatId, botCurrentlyRunning ? "✅ Bot is *running*." : "🔴 Bot is *stopped*.");
-        } else if (text.startsWith("/screenshot") || text.contains("screenshot")) {
+        } else if (command.startsWith("/screenshot") || command.contains("screenshot")) {
             sendMessage(chatId, "📸 Capturing screenshots…");
             Thread.ofVirtual().start(() -> sendScreenshot(chatId));
-        } else if (text.startsWith("/queue") || text.contains("queue")) {
+        } else if (command.startsWith("/queue") || command.contains("queue")) {
             Thread.ofVirtual().start(() -> handleTaskQueue(chatId));
-        } else if (text.startsWith("/dailystats") || text.startsWith("/dailystat")
-                || text.contains("daily stats") || text.contains("dailystats")) {
+        } else if (command.startsWith("/dailystats") || command.startsWith("/dailystat")
+                || command.contains("daily stats") || command.contains("dailystats")) {
             Thread.ofVirtual().start(() -> handleDailyStatsCommand(chatId));
-        } else if (text.startsWith("/allstats") || text.startsWith("/stats")
-                || text.contains("all stats") || text.contains("stats")) {
+        } else if (command.startsWith("/allstats") || command.startsWith("/stats")
+                || command.contains("all stats") || command.contains("stats")) {
             Thread.ofVirtual().start(() -> handleStatsCommand(chatId));
-        } else if (text.startsWith("/logs") || text.contains("logs")) {
+        } else if (command.startsWith("/logs") || command.contains("logs")) {
             Thread.ofVirtual().start(() -> handleLogsCommand(chatId));
-        } else if (text.startsWith("/profiles") || text.contains("profiles")) {
+        } else if (command.startsWith("/profiles") || command.contains("profiles")) {
             Thread.ofVirtual().start(() -> handleProfilesCommand(chatId, -1L));
-        } else if (text.startsWith("/solo") || text.contains("solo")) {
+        } else if (command.startsWith("/solo") || command.contains("solo")) {
             Thread.ofVirtual().start(() -> handleSoloCommand(chatId, -1L));
-        } else if (text.startsWith("/dual") || text.contains("dual")) {
+        } else if (command.startsWith("/dual") || command.contains("dual")) {
             Thread.ofVirtual().start(() -> handleDualCommand(chatId));
-        } else if (text.startsWith("/closeemus") || text.contains("closeemus")
-                || text.contains("close emus") || text.contains("close emulators")) {
+        } else if (command.startsWith("/closeemus") || command.contains("closeemus")
+                || command.contains("close emus") || command.contains("close emulators")) {
             Thread.ofVirtual().start(() -> handleCloseEmusCommand(chatId, -1L));
-        } else if (text.startsWith("/adbreboot") || text.contains("adbreboot")) {
+        } else if (command.startsWith("/adbreboot") || command.contains("adbreboot")) {
             Thread.ofVirtual().start(() -> handleAdbRebootCommand(chatId));
-        } else if (text.startsWith("/reboot") || text.contains("reboot")) {
+        } else if (command.startsWith("/reboot") || command.contains("reboot")) {
             Thread.ofVirtual().start(() -> handleRebootCommand(chatId));
-        } else if (text.startsWith("/help") || text.contains("help")) {
+        } else if (command.startsWith("/help") || command.contains("help")) {
             sendMessage(chatId, buildHelpMessage());
         } else {
-            logger.debug("TelegramBotService: unrecognised command '{}' from chat {}", text, chatId);
+            logger.debug("TelegramBotService: unrecognised command '{}' from chat {}", command, chatId);
         }
     }
 
@@ -1079,6 +1083,17 @@ public class TelegramBotService implements BotStateListener {
             return a.taskEnum.getName().compareTo(b.taskEnum.getName());
         });
         return list;
+    }
+
+    static boolean isStatusCommand(String text) {
+        if (text == null || text.isBlank()) {
+            return false;
+        }
+        String normalized = text.trim().toLowerCase(Locale.ROOT);
+        // Keyboard sends "ℹ️ STATUS"; /adbstatus is matched earlier.
+        return normalized.startsWith("/status")
+                || normalized.equals("status")
+                || normalized.endsWith(" status");
     }
 
     static boolean isStandardQueueTask(TpDailyTaskEnum task) {

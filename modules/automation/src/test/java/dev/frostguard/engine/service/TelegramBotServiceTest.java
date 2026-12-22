@@ -22,6 +22,16 @@ class TelegramBotServiceTest {
     Path tempDir;
 
     @Test
+    void statusCommandAcceptsSlashAndKeyboardButton() {
+        assertTrue(TelegramBotService.isStatusCommand("/status"));
+        assertTrue(TelegramBotService.isStatusCommand("status"));
+        assertTrue(TelegramBotService.isStatusCommand("ℹ️ STATUS"));
+        assertTrue(TelegramBotService.isStatusCommand("ℹ️ status"));
+        assertFalse(TelegramBotService.isStatusCommand("/adbstatus"));
+        assertFalse(TelegramBotService.isStatusCommand("adbstatus"));
+    }
+
+    @Test
     void standardQueueExcludesCustomTaskPlaceholder() {
         assertFalse(TelegramBotService.isStandardQueueTask(TpDailyTaskEnum.CUSTOM_TASK));
         assertTrue(TelegramBotService.isStandardQueueTask(TpDailyTaskEnum.INITIALIZE));
