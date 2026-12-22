@@ -21,9 +21,21 @@ if errorlevel 2 (
   exit /b 1
 )
 
-rem Do not pass frostguard.watcher.launcher here: the Nightly path has spaces and
-rem javafx:run splits it into a fake main class. Watcher is started by
-rem "Start Frostguard FROM FORK.cmd" (or Start-Frostguard-Fork-Watcher.cmd).
+rem /launch calls this script, so never kill an already-running watcher.
+powershell -NoProfile -ExecutionPolicy Bypass -Command ^
+  "if (Get-CimInstance Win32_Process -ErrorAction SilentlyContinue |" ^
+  " Where-Object { $_.Name -match '^java(w)?\.exe$' -and $_.CommandLine -match 'TelegramWatcher' -and $_.CommandLine -match [regex]::Escape('%FG_WS%') }) { exit 0 } else { exit 3 }"
+if errorlevel 3 (
+  echo Telegram watcher is not running. Starting it...
+  call "%~dp0Start-Frostguard-Fork-Watcher.cmd"
+  if errorlevel 1 (
+    echo ERROR: could not start the Telegram watcher.
+    exit /b 1
+  )
+) else (
+  echo Telegram watcher is already running.
+)
+
 call mvnw.cmd javafx:run ^
   "-Dfrostguard.run.workspace=%FG_WS%" ^
   "-Dfrostguard.run.channel=nightly" ^
