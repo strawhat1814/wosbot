@@ -508,6 +508,14 @@ public abstract class DelayedTask implements Runnable, Delayed, StaminaWaitSched
         scheduledTime = Objects.requireNonNull(rescheduledTime);
     }
 
+    /**
+     * Adjust a persisted next run before the queue restores it.
+     * The default keeps the saved time unchanged.
+     */
+    public LocalDateTime alignRestoredSchedule(LocalDateTime saved) {
+        return saved;
+    }
+
     public void clearSchedule() {
         scheduledTime = null;
     }

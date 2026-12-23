@@ -2,9 +2,13 @@ package dev.frostguard.tasks.combat;
 
 import java.awt.Color;
 import java.awt.image.BufferedImage;
+import java.time.Duration;
+import java.time.LocalDateTime;
+import java.time.LocalTime;
 import java.time.ZoneId;
 import java.time.ZonedDateTime;
 import java.time.format.DateTimeFormatter;
+import java.util.concurrent.ThreadLocalRandom;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashSet;
@@ -46,6 +50,8 @@ public class ArenaRoutine extends DelayedTask {
 
     // ========== Configuration Defaults ==========
     private static final String DEFAULT_ACTIVATION_TIME = "23:55"; // UTC
+    static final Duration MAX_SCHEDULE_JITTER = Duration.ofMinutes(2);
+    static final LocalTime WINDOW_CUTOFF_UTC = LocalTime.of(23, 56);
     private static final int DEFAULT_EXTRA_ATTEMPTS = 0;
     private static final boolean DEFAULT_REFRESH_WITH_GEMS = false;
     private static final AlliancePolicy DEFAULT_ALLIANCE_POLICY = AlliancePolicy.AVOID_PROFILE_ALLIANCE;
@@ -334,7 +340,7 @@ public class ArenaRoutine extends DelayedTask {
                 .atTime(hour, minute)
                 .atZone(ZoneId.of("UTC"));
         ZonedDateTime cutoffTimeUtc = nowUtc.toLocalDate()
-                .atTime(23, 56)
+                .atTime(WINDOW_CUTOFF_UTC)
                 .atZone(ZoneId.of("UTC"));
 
         if (nowUtc.isBefore(scheduledTimeUtc)) {
@@ -1521,11 +1527,20 @@ public class ArenaRoutine extends DelayedTask {
             ZonedDateTime localActivationTime = tomorrowActivationUtc.withZoneSameInstant(
                     ZoneId.systemDefault());
 
-            logInfo(String.format("Rescheduling Arena task for %s UTC tomorrow (%s local)",
-                    activationTime,
-                    localActivationTime.format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss"))));
+            LocalDateTime scheduledLocal = boundedArenaStart(
+                    localActivationTime.toLocalDateTime(),
+                    tomorrowActivationUtc.toLocalDate().atTime(WINDOW_CUTOFF_UTC)
+                            .atZone(ZoneId.of("UTC"))
+                            .withZoneSameInstant(ZoneId.systemDefault())
+                            .toLocalDateTime(),
+                    randomArenaJitter());
 
-            reschedule(localActivationTime.toLocalDateTime());
+            logInfo(String.format("Rescheduling Arena task for %s UTC tomorrow (%s local), start %s local",
+                    activationTime,
+                    localActivationTime.format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss")),
+                    scheduledLocal.format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss"))));
+
+            rescheduleExact(scheduledLocal);
 
         } catch (Exception e) {
             logError("Failed to reschedule with activation time: " + e.getMessage());
@@ -1554,17 +1569,110 @@ public class ArenaRoutine extends DelayedTask {
             ZonedDateTime localActivationTime = todayActivationUtc.withZoneSameInstant(
                     ZoneId.systemDefault());
 
-            logInfo(String.format("Rescheduling Arena task for %s UTC today (%s local)",
-                    activationTime,
-                    localActivationTime.format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss"))));
+            LocalDateTime scheduledLocal = boundedArenaStart(
+                    localActivationTime.toLocalDateTime(),
+                    todayActivationUtc.toLocalDate().atTime(WINDOW_CUTOFF_UTC)
+                            .atZone(ZoneId.of("UTC"))
+                            .withZoneSameInstant(ZoneId.systemDefault())
+                            .toLocalDateTime(),
+                    randomArenaJitter());
 
-            reschedule(localActivationTime.toLocalDateTime());
+            logInfo(String.format("Rescheduling Arena task for %s UTC today (%s local), start %s local",
+                    activationTime,
+                    localActivationTime.format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss")),
+                    scheduledLocal.format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss"))));
+
+            rescheduleExact(scheduledLocal);
 
         } catch (Exception e) {
             logError("Failed to reschedule for today's activation time: " + e.getMessage());
             logInfo("Falling back to 5 min before game reset time");
             rescheduleExact(GameTimeUtils.dailyResetTime().minusMinutes(5));
         }
+    }
+
+    @Override
+    public LocalDateTime alignRestoredSchedule(LocalDateTime saved) {
+        loadConfiguration();
+        return alignSavedArenaSchedule(
+                saved,
+                activationTime,
+                ZonedDateTime.now(ZoneId.of("UTC")),
+                ZoneId.systemDefault(),
+                randomArenaJitter());
+    }
+
+    static Duration randomArenaJitter() {
+        long maxMs = MAX_SCHEDULE_JITTER.toMillis();
+        return Duration.ofMillis(ThreadLocalRandom.current().nextLong(maxMs + 1L));
+    }
+
+    static LocalDateTime boundedArenaStart(LocalDateTime activation, LocalDateTime cutoff, Duration jitter) {
+        Duration applied = jitter == null || jitter.isNegative() ? Duration.ZERO : jitter;
+        if (applied.compareTo(MAX_SCHEDULE_JITTER) > 0) {
+            applied = MAX_SCHEDULE_JITTER;
+        }
+        LocalDateTime start = activation.plus(applied);
+        if (!start.isAfter(cutoff)) {
+            return start;
+        }
+        return cutoff.isBefore(activation) ? activation : cutoff;
+    }
+
+    static LocalDateTime alignSavedArenaSchedule(
+            LocalDateTime saved,
+            String activationTime,
+            ZonedDateTime nowUtc,
+            ZoneId localZone,
+            Duration jitter) {
+        if (activationTime == null || !activationTime.matches("\\d{2}:\\d{2}")) {
+            return saved;
+        }
+        String[] parts = activationTime.split(":");
+        int hour;
+        int minute;
+        try {
+            hour = Integer.parseInt(parts[0]);
+            minute = Integer.parseInt(parts[1]);
+        } catch (NumberFormatException e) {
+            return saved;
+        }
+        if (hour < 0 || hour > 23 || minute < 0 || minute > 55) {
+            return saved;
+        }
+
+        ZonedDateTime cutoffToday = nowUtc.toLocalDate().atTime(WINDOW_CUTOFF_UTC).atZone(ZoneId.of("UTC"));
+        ZonedDateTime activation = nowUtc.toLocalDate().atTime(hour, minute).atZone(ZoneId.of("UTC"));
+        ZonedDateTime cutoff = cutoffToday;
+        if (nowUtc.isAfter(cutoffToday)) {
+            activation = activation.plusDays(1);
+            cutoff = cutoffToday.plusDays(1);
+        }
+
+        ZonedDateTime earliest = activation;
+        if (nowUtc.isAfter(activation) && !nowUtc.isAfter(cutoff)) {
+            earliest = nowUtc;
+        }
+        ZonedDateTime latest = earliest.plus(MAX_SCHEDULE_JITTER);
+        if (latest.isAfter(cutoff)) {
+            latest = cutoff;
+        }
+        if (latest.isBefore(earliest)) {
+            latest = earliest;
+        }
+
+        if (saved != null) {
+            ZonedDateTime savedUtc = saved.atZone(localZone).withZoneSameInstant(ZoneId.of("UTC"));
+            if (!savedUtc.isBefore(earliest) && !savedUtc.isAfter(latest)) {
+                return saved;
+            }
+        }
+
+        Duration applied = jitter == null || jitter.isNegative() ? Duration.ZERO : jitter;
+        if (applied.compareTo(Duration.between(earliest, latest)) > 0) {
+            applied = Duration.between(earliest, latest);
+        }
+        return earliest.plus(applied).withZoneSameInstant(localZone).toLocalDateTime();
     }
 
     private String normalizeAllianceTag(String value) {

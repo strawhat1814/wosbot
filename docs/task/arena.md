@@ -3,6 +3,10 @@
 `ArenaRoutine` automates challenge attacks only. It does not open, replace, or
 otherwise manage the Arena defense formation.
 
+Arena starts at the configured UTC time plus at most two minutes. That start is
+never moved past the window cutoff. A restored schedule outside that band is
+pulled back before the queue uses it.
+
 Attack Quick Deploy is enabled by default for backward compatibility. Profiles
 may disable it to keep the saved attack formation when starting a challenge.
 This setting has no effect on defense because the routine never enters that

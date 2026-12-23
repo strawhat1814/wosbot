@@ -626,7 +626,9 @@ public class ScheduleService {
 			scheduleFreshTask(task, account);
 			state.setNextExecutionTime(task.getScheduled());
 		} else {
-			task.rescheduleExact(saved.getNextSchedule());
+			LocalDateTime savedNext = saved.getNextSchedule();
+			LocalDateTime restored = task.alignRestoredSchedule(savedNext);
+			task.rescheduleExact(restored);
 			task.setLastExecutionTime(saved.getLastExecution());
 			if (saved.hasStaminaDeferral()) {
 				task.restoreStaminaDeferral(new StaminaDeferral(
@@ -635,9 +637,16 @@ public class ScheduleService {
 						saved.getStaminaEarliestRunnableAt()));
 			}
 			state.setLastExecutionTime(saved.getLastExecution());
-			state.setNextExecutionTime(saved.getNextSchedule());
-			log(TpMessageSeverityEnum.INFO, task.getTaskName(), account.getName(),
-					"Schedule restored: " + formatTime(saved.getNextSchedule()));
+			state.setNextExecutionTime(restored);
+			if (savedNext != null && restored != null && !savedNext.equals(restored)) {
+				persistNextSchedule(account, task.getTpTask(), restored, null);
+				log(TpMessageSeverityEnum.INFO, task.getTaskName(), account.getName(),
+						"Schedule restored: " + formatTime(restored)
+								+ " (aligned from " + formatTime(savedNext) + ")");
+			} else {
+				log(TpMessageSeverityEnum.INFO, task.getTaskName(), account.getName(),
+						"Schedule restored: " + formatTime(restored));
+			}
 		}
 		TaskManagementService.shared().recordTaskState(account.getId(), state);
 		queue.enqueue(task);
