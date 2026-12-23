@@ -5,17 +5,25 @@ import dev.frostguard.api.configs.ConfigurationKeyEnum;
 import dev.frostguard.api.domain.FormationSlots;
 import dev.frostguard.api.configs.PolarTerrorExpertBonusState;
 import dev.frostguard.api.configs.PolarTerrorMode;
+import dev.frostguard.api.configs.PolarTerrorUnlimitedHuntDate;
 import dev.frostguard.app.panel.profile.ProfileAux;
 import javafx.fxml.FXML;
+import javafx.scene.control.Button;
 import javafx.scene.control.CheckBox;
 import javafx.scene.control.ComboBox;
+import javafx.scene.control.DatePicker;
 import javafx.scene.control.ListCell;
 import javafx.scene.control.Label;
 import javafx.scene.control.TextField;
+import javafx.util.StringConverter;
 import javafx.scene.image.Image;
 import javafx.scene.image.ImageView;
 
 import java.io.InputStream;
+import java.time.LocalDate;
+import java.time.format.DateTimeFormatter;
+import java.time.format.DateTimeParseException;
+import java.time.format.ResolverStyle;
 import java.util.LinkedHashMap;
 import java.util.Map;
 
@@ -76,6 +84,12 @@ public class PolarTerrorLayoutController extends AbstractProfileController {
 
     @FXML
     private ComboBox<String> comboBoxPolarTerrorMode;
+
+    @FXML
+    private DatePicker datePickerPolarUnlimitedHunt;
+
+    @FXML
+    private Button buttonClearPolarUnlimitedHunt;
 
     @FXML
     private ComboBox<String> comboBoxPolarTerrorExpertBonus;
@@ -149,6 +163,7 @@ public class PolarTerrorLayoutController extends AbstractProfileController {
         comboBoxPolarTerrorMode.getItems().addAll(
                 PolarTerrorMode.SPECIAL_REWARDS.getDisplayName(),
                 PolarTerrorMode.UNLIMITED.getDisplayName());
+        configureUnlimitedHuntDatePicker();
         for (PolarTerrorExpertBonusState state : PolarTerrorExpertBonusState.values()) {
             comboBoxPolarTerrorExpertBonus.getItems().add(state.getDisplayName());
         }
@@ -210,6 +225,11 @@ public class PolarTerrorLayoutController extends AbstractProfileController {
                 publishWhenReady(ConfigurationKeyEnum.POLAR_TERROR_EXPERT_BONUS_LAYOUT_STRING, value);
             }
         });
+        datePickerPolarUnlimitedHunt.valueProperty().addListener((obs, oldValue, value) ->
+                publishWhenReady(
+                        ConfigurationKeyEnum.POLAR_TERROR_UNLIMITED_HUNT_DATE_STRING,
+                        PolarTerrorUnlimitedHuntDate.format(value)));
+        buttonClearPolarUnlimitedHunt.setOnAction(event -> datePickerPolarUnlimitedHunt.setValue(null));
 
         // Add listener for dynamic march flags visibility (Manual Rally)
         comboBoxBerserkCryptidMarches.valueProperty().addListener((obs, oldVal, newVal) -> {
@@ -241,6 +261,15 @@ public class PolarTerrorLayoutController extends AbstractProfileController {
             isLoadingProfile = false;
         }
 
+        isLoadingProfile = true;
+        try {
+            datePickerPolarUnlimitedHunt.setValue(PolarTerrorUnlimitedHuntDate.parse(
+                    profile.getConfiguration(ConfigurationKeyEnum.POLAR_TERROR_UNLIMITED_HUNT_DATE_STRING))
+                    .orElse(null));
+        } finally {
+            isLoadingProfile = false;
+        }
+
         String storedMode = profile.getConfiguration(ConfigurationKeyEnum.POLAR_TERROR_MODE_STRING);
         if (!PolarTerrorMode.isLegacyValue(storedMode)) {
             return;
@@ -252,6 +281,31 @@ public class PolarTerrorLayoutController extends AbstractProfileController {
         } finally {
             isLoadingProfile = false;
         }
+    }
+
+    private void configureUnlimitedHuntDatePicker() {
+        DateTimeFormatter displayFormat = DateTimeFormatter.ofPattern("dd-MM-uuuu")
+                .withResolverStyle(ResolverStyle.STRICT);
+        datePickerPolarUnlimitedHunt.setEditable(true);
+        datePickerPolarUnlimitedHunt.setPromptText("dd-MM-yyyy");
+        datePickerPolarUnlimitedHunt.setConverter(new StringConverter<>() {
+            @Override
+            public String toString(LocalDate date) {
+                return date == null ? "" : date.format(displayFormat);
+            }
+
+            @Override
+            public LocalDate fromString(String text) {
+                if (text == null || text.isBlank()) {
+                    return null;
+                }
+                try {
+                    return LocalDate.parse(text.trim(), displayFormat);
+                } catch (DateTimeParseException ignored) {
+                    return datePickerPolarUnlimitedHunt.getValue();
+                }
+            }
+        });
     }
 
     private void updateMarchFlagsVisibility(Integer marches) {

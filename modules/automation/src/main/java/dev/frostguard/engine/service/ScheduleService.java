@@ -1,6 +1,8 @@
 package dev.frostguard.engine.service;
 
+import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.time.ZoneOffset;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -19,6 +21,7 @@ import java.util.stream.Stream;
 
 import dev.frostguard.api.configs.BearTrapMode;
 import dev.frostguard.api.configs.ConfigurationKeyEnum;
+import dev.frostguard.api.configs.PolarTerrorUnlimitedHuntDate;
 import dev.frostguard.api.configs.StopBehaviorEnum;
 import dev.frostguard.api.configs.TpConfigEnum;
 import dev.frostguard.api.configs.TpDailyTaskEnum;
@@ -481,7 +484,34 @@ public class ScheduleService {
 		if (BEAR_SCHEDULE_KEYS.contains(key)) {
 			realignBearTrapParticipationSchedule(account.getId());
 		}
+		if (key == ConfigurationKeyEnum.POLAR_TERROR_UNLIMITED_HUNT_DATE_STRING) {
+			realignPolarTerrorUnlimitedHuntSchedule(account);
+		}
 		return affectedTasks.isEmpty() ? "next-task" : "queue-reconciled";
+	}
+
+	private void realignPolarTerrorUnlimitedHuntSchedule(AccountDescriptor account) {
+		if (account == null || account.getId() == null) {
+			return;
+		}
+		if (!Boolean.TRUE.equals(account.getConfig(ConfigurationKeyEnum.POLAR_TERROR_ENABLED_BOOL, Boolean.class))) {
+			return;
+		}
+		String storedDate = account.getConfig(
+				ConfigurationKeyEnum.POLAR_TERROR_UNLIMITED_HUNT_DATE_STRING, String.class);
+		if (!PolarTerrorUnlimitedHuntDate.isActive(storedDate, LocalDate.now(ZoneOffset.UTC))) {
+			return;
+		}
+
+		LocalDateTime now = LocalDateTime.now();
+		TaskQueue queue = dispatcher.getQueue(account.getId());
+		boolean queueUpdated = queue != null && queue.scheduleOrRescheduleQueuedTask(
+				TpDailyTaskEnum.EVENT_POLAR_TERROR, account, now);
+		persistNextSchedule(account, TpDailyTaskEnum.EVENT_POLAR_TERROR, now, null);
+		log(TpMessageSeverityEnum.INFO, "Polar Terror Hunting", account.getName(),
+				"One-day unlimited hunt is active for UTC " + storedDate.trim()
+						+ "; next Polar Terror run aligned to now"
+						+ (queueUpdated ? "" : " (persisted for the next queue load)"));
 	}
 
 	private void reconcileConfigDrivenTasks(AccountDescriptor account, ConfigurationKeyEnum key,

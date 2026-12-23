@@ -11,6 +11,15 @@ layouts are read directly without scrolling.
 confirmed header persists `Exists` per profile. An inconclusive probe is transient `Not confirmed` and
 uses the no-Expert mapping. Operators can set `Exists` or `Missing` when the Expert lifecycle is known.
 
+## One-day Unlimited override
+
+`Unlimited Hunt Date` stores one UTC game day as `yyyy-MM-dd`. On that day the routine hunts Unlimited
+while still applying the tab's marches, flags, stamina reserve, and stamina-item settings. The stored
+Operation Mode is left unchanged. After the next 00:00 UTC reset the routine uses Operation Mode again,
+which is Special Rewards unless the operator changed it. A blank, malformed, past, or future date leaves
+Operation Mode in force. Setting the date to the current UTC day brings a sleeping Polar Terror visit
+forward so hunting is not stuck until the Special Rewards reset wake.
+
 ## Special Rewards visit budget
 
 In Special Rewards mode, the first successful count read becomes an in-memory budget for that task visit.

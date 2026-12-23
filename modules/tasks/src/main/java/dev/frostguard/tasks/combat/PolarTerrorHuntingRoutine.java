@@ -3,6 +3,7 @@ package dev.frostguard.tasks.combat;
 import dev.frostguard.api.configs.ConfigurationKeyEnum;
 import dev.frostguard.api.configs.PolarTerrorExpertBonusState;
 import dev.frostguard.api.configs.PolarTerrorMode;
+import dev.frostguard.api.configs.PolarTerrorUnlimitedHuntDate;
 import dev.frostguard.api.configs.TemplatesEnum;
 import dev.frostguard.api.configs.TpDailyTaskEnum;
 import dev.frostguard.api.domain.AccountDescriptor;
@@ -25,7 +26,9 @@ import dev.frostguard.engine.service.TaskManagementService;
 import dev.frostguard.vision.convert.GameTimeUtils;
 
 import java.time.Duration;
+import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.time.ZoneOffset;
 import java.time.temporal.ChronoUnit;
 import java.util.List;
 import java.util.Locale;
@@ -97,6 +100,10 @@ private int rallySetTimeSeconds = DEFAULT_RALLY_SET_TIME_SECONDS;
 
 private boolean limitedHunting;
 
+private String configuredMode;
+
+private String unlimitedHuntDate;
+
 private int maxMarches;
 
 private boolean useStaminaItems;
@@ -166,20 +173,13 @@ private record RallyLaunchResult(RallyLaunchOutcome outcome, String detail) {
             }
         }
 
-        logInfo(routineLogPolarTerrorHuntingLine(String.format(
-                "Configuration: level=%s mode=%s marches=%d staminaReserve=%d useStaminaItems=%s itemReserve=%d",
-                huntHighestLevel ? "highest available" : Integer.toString(polarTerrorLevel),
-                limitedHunting
-                        ? PolarTerrorMode.SPECIAL_REWARDS.getDisplayName()
-                        : PolarTerrorMode.UNLIMITED.getDisplayName(),
-                maxMarches,
-                minStaminaLevel,
-                useStaminaItems,
-                staminaItemReserve)));
+        logHuntConfiguration();
 
         int deployedCount = resolveActiveDeploymentsCount(profile.getId());
 
         while (deployedCount < maxMarches) {
+
+            refreshEffectiveHuntMode();
 
             if (!staminaCouldSupportRally())
                 return;
@@ -229,6 +229,20 @@ private record RallyLaunchResult(RallyLaunchOutcome outcome, String detail) {
                         attempt, TARGET_TAKEN_MAX_RETRIES)));
                 sleepTask(1000);
                 result = launchSingleRallyFlow(polarTerrorLevel, useFlag, currentFlagNumber, false);
+            }
+
+            if (result.outcome() == RallyLaunchOutcome.NO_SPECIAL_REWARDS) {
+                refreshEffectiveHuntMode();
+                if (!limitedHunting) {
+                    logInfo(routineLogPolarTerrorHuntingLine(
+                            "One-day unlimited override is active; continuing without the special rewards cap."));
+                    result = launchSingleRallyFlow(polarTerrorLevel, useFlag, currentFlagNumber, false);
+                } else {
+                    logInfo(routineLogPolarTerrorHuntingLine(
+                            "Zero special rewards left. Planning next run after daily reset."));
+                    reschedule(GameTimeUtils.dailyResetTime().plusMinutes(30));
+                    return;
+                }
             }
 
             if (result.outcome() == RallyLaunchOutcome.NO_SPECIAL_REWARDS) {
@@ -282,7 +296,8 @@ private record RallyLaunchResult(RallyLaunchOutcome outcome, String detail) {
             }
 
             deployedCount++;
-            if (limitedHunting) {
+            refreshEffectiveHuntMode();
+            if (limitedHunting && !specialRewardsBudget.requiresInitialRead()) {
                 int remainingRewards = specialRewardsBudget.consumeConfirmedRally();
                 logInfo(routineLogPolarTerrorHuntingLine(
                         "Special rewards visit budget: " + remainingRewards + " left after confirmed rally"));
@@ -343,6 +358,36 @@ static boolean isIntelDueSoon(DailyTask intel, LocalDateTime now) {
 
 private String routineLogPolarTerrorHuntingLine(String note) {
         return "PolarTerrorHuntingRoutine | " + note;
+    }
+
+private void refreshEffectiveHuntMode() {
+        this.configuredMode = profile.getConfig(ConfigurationKeyEnum.POLAR_TERROR_MODE_STRING, String.class);
+        this.unlimitedHuntDate = profile.getConfig(
+                ConfigurationKeyEnum.POLAR_TERROR_UNLIMITED_HUNT_DATE_STRING, String.class);
+        PolarTerrorMode effective = PolarTerrorUnlimitedHuntDate.resolveEffectiveMode(
+                configuredMode, unlimitedHuntDate, LocalDate.now(ZoneOffset.UTC));
+        this.limitedHunting = effective == PolarTerrorMode.SPECIAL_REWARDS;
+    }
+
+private void logHuntConfiguration() {
+        String modeLabel = limitedHunting
+                ? PolarTerrorMode.SPECIAL_REWARDS.getDisplayName()
+                : PolarTerrorMode.UNLIMITED.getDisplayName();
+        if (!limitedHunting && PolarTerrorUnlimitedHuntDate.isActive(
+                unlimitedHuntDate, LocalDate.now(ZoneOffset.UTC))) {
+            modeLabel = PolarTerrorMode.UNLIMITED.getDisplayName()
+                    + " (one-day override " + unlimitedHuntDate.trim()
+                    + "; Operation Mode remains "
+                    + PolarTerrorMode.fromStoredValue(configuredMode).getDisplayName() + ")";
+        }
+        logInfo(routineLogPolarTerrorHuntingLine(String.format(
+                "Configuration: level=%s mode=%s marches=%d staminaReserve=%d useStaminaItems=%s itemReserve=%d",
+                huntHighestLevel ? "highest available" : Integer.toString(polarTerrorLevel),
+                modeLabel,
+                maxMarches,
+                minStaminaLevel,
+                useStaminaItems,
+                staminaItemReserve)));
     }
 
 private static int resolveActiveDeploymentsCount(long profileId) {
@@ -642,8 +687,10 @@ private void hydrateConfiguration() {
         Integer configuredLevel = profile.getConfig(ConfigurationKeyEnum.POLAR_TERROR_LEVEL_INT, Integer.class);
         this.polarTerrorLevel = configuredLevel != null ? configuredLevel : MIN_POLAR_LEVEL;
 
-        String mode = profile.getConfig(ConfigurationKeyEnum.POLAR_TERROR_MODE_STRING, String.class);
-        this.limitedHunting = PolarTerrorMode.fromStoredValue(mode) == PolarTerrorMode.SPECIAL_REWARDS;
+        this.configuredMode = profile.getConfig(ConfigurationKeyEnum.POLAR_TERROR_MODE_STRING, String.class);
+        this.unlimitedHuntDate = profile.getConfig(
+                ConfigurationKeyEnum.POLAR_TERROR_UNLIMITED_HUNT_DATE_STRING, String.class);
+        refreshEffectiveHuntMode();
 
         Integer configuredMarches = profile.getConfig(ConfigurationKeyEnum.POLAR_TERROR_MARCHES_INT, Integer.class);
         this.maxMarches = configuredMarches != null ? configuredMarches : 1;
