@@ -61,6 +61,17 @@ class BearJoinCandidateSelectorTest {
     }
 
     @Test
+    void keepsTopFirstWhenTroopOcrReadsAnImpossibleCapacity() {
+        ImageSearchResultData top = ImageSearchResultData.hit(640, 390, 99);
+        ImageSearchResultData lower = ImageSearchResultData.hit(640, 590, 99);
+        ImageSearchResultData chosen = BearJoinCandidateSelector.choose(List.of(
+                new BearJoinCandidateSelector.Candidate(
+                        top, BearRallyTroopFill.parse("200/740")),
+                candidate(lower, 200_000, 1_000_000)));
+        assertEquals(top, chosen);
+    }
+
+    @Test
     void returnsNullWhenNoGreenCandidateRemains() {
         assertNull(BearJoinCandidateSelector.choose(List.of()));
     }

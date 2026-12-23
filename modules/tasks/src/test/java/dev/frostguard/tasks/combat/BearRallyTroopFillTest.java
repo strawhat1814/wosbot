@@ -47,6 +47,13 @@ class BearRallyTroopFillTest {
     @Test
     void rejectsUnreadableTroopText() {
         assertTrue(BearRallyTroopFill.parse("Rallying").isEmpty());
-        assertTrue(BearRallyTroopFill.parse("12/15").isPresent());
+        assertTrue(BearRallyTroopFill.parse("12/15").isEmpty());
+    }
+
+    @Test
+    void rejectsAnImpossibleBearRallyCapacity() {
+        assertTrue(BearRallyTroopFill.parse("200/740").isEmpty());
+        assertTrue(BearRallyTroopFill.parse("200/119,999").isEmpty());
+        assertTrue(BearRallyTroopFill.parse("0/120,000").isPresent());
     }
 }

@@ -10,7 +10,8 @@ import dev.frostguard.engine.nav.CommonGameAreas;
 
 /**
  * Troop used/max on a War rally card. A green {@code +} is still worth joining
- * when the remaining capacity can hold the 120,000-troop join march.
+ * when the remaining capacity can hold the 120,000-troop join march. A listed
+ * max below that march size is treated as unreadable OCR, not a real fill.
  */
 final class BearRallyTroopFill {
 
@@ -57,7 +58,8 @@ final class BearRallyTroopFill {
         }
         Integer current = parseGrouped(matcher.group(1));
         Integer max = parseGrouped(matcher.group(2));
-        if (current == null || max == null || max <= 0 || current < 0 || current > max) {
+        if (current == null || max == null || current < 0 || current > max
+                || max < JOIN_MARCH_TROOPS) {
             return Optional.empty();
         }
         return Optional.of(new Fill(current, max));
