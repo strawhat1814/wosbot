@@ -35,6 +35,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 import java.util.OptionalLong;
+import java.util.concurrent.ThreadLocalRandom;
 
 import dev.frostguard.api.configs.ConfigurationKeyEnum;
 import dev.frostguard.api.configs.TpDailyTaskEnum;
@@ -417,13 +418,17 @@ abstract class AbstractBearBRoutine extends DelayedTask {
     }
 
     protected Boolean attemptJoinOneRally() {
-        return attemptJoinOneRally(scanWarJoin(false).plus());
+        JoinAttemptResult result = attemptJoinOneRally(scanWarJoin(false).plus());
+        if (result == JoinAttemptResult.JOINED) {
+            return true;
+        }
+        return false;
     }
 
-    private Boolean attemptJoinOneRally(ImageSearchResultData plusIcon) {
+    private JoinAttemptResult attemptJoinOneRally(ImageSearchResultData plusIcon) {
         if (plusIcon == null) {
             logWarning(logLine("Zero joinable rallies detected (plus icon not present)"));
-            return null;
+            return JoinAttemptResult.SOFT_FAIL;
         }
 
         int selectedFlag = resolveNextJoinFlag();
@@ -438,17 +443,17 @@ abstract class AbstractBearBRoutine extends DelayedTask {
                     + " unavailable; dismissing sheet and continuing Solo→Rally"));
             pressBack();
             sleepTask(300);
-            return false;
+            return JoinAttemptResult.SOFT_FAIL;
         }
         if (deploymentHelper.hasNoDeployableTroops()) {
             logWarning(logLine("No deployable troops on join formation; aborting"));
             abortJoinFormationScreen();
-            return false;
+            return JoinAttemptResult.SOFT_FAIL;
         }
         if (deploymentHelper.isDeployCostRed()) {
             logWarning(logLine("Deploy stamina cost is red; aborting join"));
             abortJoinFormationScreen();
-            return false;
+            return JoinAttemptResult.SOFT_FAIL;
         }
 
         ImageSearchResultData deploy = templateSearchHelper.locatePattern(
@@ -457,7 +462,7 @@ abstract class AbstractBearBRoutine extends DelayedTask {
         if (!deploy.isFound()) {
             logWarning(logLine("Deploy button not detected after selecting flag."));
             abortJoinFormationScreen();
-            return false;
+            return JoinAttemptResult.SOFT_FAIL;
         }
         tapInside(deploy);
         sleepTask(350);
@@ -466,17 +471,17 @@ abstract class AbstractBearBRoutine extends DelayedTask {
         // not enough: that also happens when War is closed onto World.
         if (isAllianceWarUiOpen()) {
             logInfo(logLine("Rally join confirmed by War title after Deploy"));
-            return true;
+            return JoinAttemptResult.JOINED;
         }
         if (deploymentHelper.isMarchQueueFull()) {
             logWarning(logLine("March queue full after Deploy; aborting join"));
             abortJoinFormationScreen();
-            return false;
+            return JoinAttemptResult.MARCH_QUEUE_FULL;
         }
         if (deploymentHelper.isSameTargetDialog()) {
             logWarning(logLine("Same-target dialog after Deploy; aborting join"));
             abortJoinFormationScreen();
-            return false;
+            return JoinAttemptResult.SOFT_FAIL;
         }
         ImageSearchResultData stillDeploy = templateSearchHelper.locatePattern(
                 BEAR_DEPLOY_BUTTON,
@@ -484,10 +489,16 @@ abstract class AbstractBearBRoutine extends DelayedTask {
         if (stillDeploy.isFound()) {
             logWarning(logLine("Deploy still present after tap — rally likely filled; aborting to try another"));
             abortJoinFormationScreen();
-            return false;
+            return JoinAttemptResult.SOFT_FAIL;
         }
         logWarning(logLine("Deploy left the formation screen, but War title was not confirmed"));
-        return false;
+        return JoinAttemptResult.SOFT_FAIL;
+    }
+
+    private enum JoinAttemptResult {
+        JOINED,
+        SOFT_FAIL,
+        MARCH_QUEUE_FULL
     }
 
     /** Mode A-style: one join attempt this visit; Join's 5s reschedule retries OCR. */
@@ -912,6 +923,7 @@ abstract class AbstractBearBRoutine extends DelayedTask {
         logInfo(logLine("War title confirmed; joining visible + until Own or window end"));
 
         boolean afterRefresh = false;
+        int consecutiveEmptyRefreshes = 0;
         while (windowStillOpen()) {
             checkPreemption();
             if (callOwnRally && shouldLaunchOwnNow() && session != null && session.shouldJoinYieldToOwn()) {
@@ -939,12 +951,16 @@ abstract class AbstractBearBRoutine extends DelayedTask {
                     logWarning(logLine("War UI lost during join pass; stopping Solo→Rally"));
                     break;
                 }
+                consecutiveEmptyRefreshes++;
+                sleepJoinPacing(BearJoinIdleBackoff.emptyRefreshDelayMs(
+                        consecutiveEmptyRefreshes, ThreadLocalRandom.current().nextDouble()));
                 afterRefresh = true;
                 continue;
             }
 
-            Boolean outcome = attemptJoinOneRally(scan.plus());
-            if (Boolean.TRUE.equals(outcome)) {
+            consecutiveEmptyRefreshes = 0;
+            JoinAttemptResult outcome = attemptJoinOneRally(scan.plus());
+            if (outcome == JoinAttemptResult.JOINED) {
                 if (session != null) {
                     session.incrementJoinsOk();
                 }
@@ -959,8 +975,39 @@ abstract class AbstractBearBRoutine extends DelayedTask {
                 logWarning(logLine("War UI lost during join pass; stopping Solo→Rally"));
                 break;
             }
+            if (outcome == JoinAttemptResult.MARCH_QUEUE_FULL) {
+                long delayMs = BearJoinIdleBackoff.marchQueueFullDelayMs(
+                        ThreadLocalRandom.current().nextDouble());
+                logInfo(logLine("March queue full; waiting " + delayMs + " ms before the next join scan"));
+                sleepJoinPacing(delayMs);
+            } else {
+                consecutiveEmptyRefreshes++;
+                sleepJoinPacing(BearJoinIdleBackoff.emptyRefreshDelayMs(
+                        consecutiveEmptyRefreshes, ThreadLocalRandom.current().nextDouble()));
+            }
             afterRefresh = true;
         }
         navigationHelper.ensureCorrectScreenLocation(LaunchPoint.ANY);
+    }
+
+    /**
+     * Pace empty refreshes without pinning Own behind a long uninterruptible wait.
+     */
+    private void sleepJoinPacing(long millis) {
+        long deadline = System.currentTimeMillis() + Math.max(0L, millis);
+        while (System.currentTimeMillis() < deadline) {
+            checkPreemption();
+            if (!windowStillOpen()) {
+                return;
+            }
+            if (callOwnRally && shouldLaunchOwnNow() && session != null && session.shouldJoinYieldToOwn()) {
+                return;
+            }
+            long left = deadline - System.currentTimeMillis();
+            if (left <= 0L) {
+                return;
+            }
+            sleepTask(Math.min(200L, left));
+        }
     }
 }

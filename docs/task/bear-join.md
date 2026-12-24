@@ -8,7 +8,10 @@ are tapped immediately with no second title capture. The next captured frame
 proves the War title and searches for a green `+` together. If that first frame
 still shows the old list, one more capture covers the Rally tab paint. A soft
 fail still re-proves the title before the tab taps, because a formation abort
-can leave War.
+can leave War. Consecutive empty Solo→Rally refreshes settle from 400 ms up to
+1.5 s, and that wait resets as soon as a green `+` is visible. A march-queue-full
+popup waits 5–8 s before the next join scan so Join does not retry while every
+march is already out.
 
 A grey or already-joined blue `+` is not joinable. The plus template still
 matches a live grey `+` at threshold 90, so joinability is decided by vivid-green
