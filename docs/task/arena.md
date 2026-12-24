@@ -1,7 +1,8 @@
 # Arena Routine Constraints
 
 `ArenaRoutine` automates challenge attacks only. It does not open, replace, or
-otherwise manage the Arena defense formation.
+otherwise manage the Arena defense formation. Navigation opens the Daily sidebar
+row from `templates/sidebar/dailyArena.png`.
 
 Arena starts at the configured UTC time plus at most two minutes. That start is
 never moved past the window cutoff. A restored schedule outside that band is

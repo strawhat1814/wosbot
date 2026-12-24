@@ -35,9 +35,16 @@ class SidebarNavigatorFrameTest {
     void detectsDailyDestinationIconsInTheRealTopFrame() throws IOException {
         byte[] frame = resource("/navigation/sidebar-update-20260817/daily-top.png");
 
-        assertDestination(frame, TemplatesEnum.SIDEBAR_DAILY_ARENA, 46, 373);
         assertDestination(frame, TemplatesEnum.SIDEBAR_DAILY_LAND_OF_HEROES, 46, 599);
         assertDestination(frame, TemplatesEnum.SIDEBAR_DAILY_LIFE_ESSENCE, 46, 712);
+    }
+
+    @Test
+    void detectsCurrentArenaIconInTheDecemberDailyFrame() throws IOException {
+        byte[] frame = resource("/navigation/sidebar-arena-20261224/daily-top.png");
+
+        assertDestination(frame, TemplatesEnum.SIDEBAR_DAILY_ARENA, 42, 372);
+        assertRowAction(frame, SidebarDestination.ARENA, SidebarRowAction.GO);
     }
 
     @Test
@@ -95,7 +102,6 @@ class SidebarNavigatorFrameTest {
     void detectsCurrentDailyRowsFromTheirLeftIcons() throws IOException {
         byte[] top = resource("/navigation/sidebar-dynamic-20260821/daily-top.png");
 
-        assertDestination(top, TemplatesEnum.SIDEBAR_DAILY_ARENA, 46, 373);
         assertDestination(top, TemplatesEnum.SIDEBAR_DAILY_PET_ADVENTURE, 46, 487);
         assertDestination(top, TemplatesEnum.SIDEBAR_DAILY_LIFE_ESSENCE, 46, 712);
     }
@@ -104,7 +110,6 @@ class SidebarNavigatorFrameTest {
     void verifiesTheExpectedActionInsideTheIconAnchoredRow() throws IOException {
         byte[] frame = resource("/navigation/sidebar-dynamic-20260821/daily-top.png");
 
-        assertRowAction(frame, SidebarDestination.ARENA, SidebarRowAction.GO);
         assertRowAction(frame, SidebarDestination.LAND_OF_HEROES, SidebarRowAction.CLAIM);
         assertRowAction(frame, SidebarDestination.LIFE_ESSENCE, SidebarRowAction.CLAIM);
     }
@@ -114,7 +119,6 @@ class SidebarNavigatorFrameTest {
         byte[] daily = resource("/navigation/sidebar-update-20260817/daily-top.png");
         byte[] city = resource("/navigation/sidebar-update-20260817/city.png");
 
-        assertRowAction(daily, SidebarDestination.ARENA, SidebarRowAction.GO);
         assertRowAction(daily, SidebarDestination.PET_ADVENTURE, SidebarRowAction.GO);
         assertRowAction(daily, SidebarDestination.LAND_OF_HEROES, SidebarRowAction.GO);
         assertRowAction(daily, SidebarDestination.LIFE_ESSENCE, SidebarRowAction.GO);
