@@ -1,7 +1,9 @@
 package dev.frostguard.tasks.combat;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.List;
 import java.util.Optional;
@@ -48,6 +50,31 @@ class BearJoinCandidateSelectorTest {
         ImageSearchResultData chosen = BearJoinCandidateSelector.choose(List.of(
                 candidate(top, 1_936_446, 1_964_856)));
         assertEquals(top, chosen);
+    }
+
+    @Test
+    void joinsTheTopRallyWhenEveryVisibleGreenPlusLacksJoinRoom() {
+        ImageSearchResultData top = ImageSearchResultData.hit(640, 390, 99);
+        ImageSearchResultData lower = ImageSearchResultData.hit(640, 590, 99);
+        ImageSearchResultData chosen = BearJoinCandidateSelector.choose(List.of(
+                candidate(top, 1_936_446, 1_964_856),
+                candidate(lower, 1_900_000, 1_980_000)));
+        assertEquals(top, chosen);
+    }
+
+    @Test
+    void readsLowerFillsOnlyWhenTheTopRallyCannotHoldTheJoinMarch() {
+        BearJoinCandidateSelector.Candidate roomyTop = candidate(
+                ImageSearchResultData.hit(640, 390, 99), 200_000, 1_000_000);
+        BearJoinCandidateSelector.Candidate tightTop = candidate(
+                ImageSearchResultData.hit(640, 390, 99), 1_936_446, 1_964_856);
+        assertFalse(BearJoinCandidateSelector.shouldReadLowerFills(roomyTop, 2));
+        assertTrue(BearJoinCandidateSelector.shouldReadLowerFills(tightTop, 2));
+        assertFalse(BearJoinCandidateSelector.shouldReadLowerFills(tightTop, 1));
+        assertFalse(BearJoinCandidateSelector.shouldReadLowerFills(
+                new BearJoinCandidateSelector.Candidate(
+                        ImageSearchResultData.hit(640, 390, 99), Optional.empty()),
+                2));
     }
 
     @Test

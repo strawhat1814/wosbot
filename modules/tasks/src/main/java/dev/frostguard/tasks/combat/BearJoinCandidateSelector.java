@@ -41,4 +41,15 @@ final class BearJoinCandidateSelector {
         }
         return topFirst.get(0).plus();
     }
+
+    /**
+     * Lower rows need a troop read only when the top green rally is readable
+     * and cannot hold the join march. Unreadable top OCR stays top-first.
+     */
+    static boolean shouldReadLowerFills(Candidate top, int greenCount) {
+        return greenCount > 1
+                && top != null
+                && top.fill().isPresent()
+                && !top.fill().get().hasRoomForJoin();
+    }
 }

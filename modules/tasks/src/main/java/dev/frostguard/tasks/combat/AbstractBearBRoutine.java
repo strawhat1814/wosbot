@@ -79,6 +79,9 @@ abstract class AbstractBearBRoutine extends DelayedTask {
     private static final int INSIDE_RETRY_SECONDS = 20;
     private static final int WAR_TITLE_THRESHOLD = 90;
     private static final int WAR_TITLE_RETRIES = 2;
+    // After Solo→Rally the first capture can still be the old list; one extra
+    // frame is enough for the Rally tab to paint without a timed wait.
+    private static final int POST_REFRESH_SCAN_FRAMES = 2;
     private static final DateTimeFormatter DISPLAY = DateTimeFormatter.ofPattern("dd-MM-yyyy HH:mm");
 
     private static final PointData ALLIANCE_BUTTON_TL = new PointData(493, 1187);
@@ -414,7 +417,10 @@ abstract class AbstractBearBRoutine extends DelayedTask {
     }
 
     protected Boolean attemptJoinOneRally() {
-        ImageSearchResultData plusIcon = findJoinableGreenPlus();
+        return attemptJoinOneRally(scanWarJoin(false).plus());
+    }
+
+    private Boolean attemptJoinOneRally(ImageSearchResultData plusIcon) {
         if (plusIcon == null) {
             logWarning(logLine("Zero joinable rallies detected (plus icon not present)"));
             return null;
@@ -716,21 +722,65 @@ abstract class AbstractBearBRoutine extends DelayedTask {
      * joinable row on top. Re-tapping Rally alone does not refresh.
      * Solo/Rally taps run only after the War title is confirmed.
      */
-    protected void refreshWarRallyListViaSoloTab() {
-        if (!ensureAllianceWarOpen()) {
-            return;
+    protected boolean refreshWarRallyListViaSoloTab() {
+        return refreshWarRallyListViaSoloTab(false);
+    }
+
+    protected boolean refreshWarRallyListViaSoloTab(boolean warAlreadyProven) {
+        if (!warAlreadyProven && !ensureAllianceWarOpen()) {
+            return false;
         }
         logInfo(logLine("Refreshing War list via Solo→Rally tabs"));
         tapInside(CommonGameAreas.ALLIANCE_WAR_SOLO_TAB);
         tapInside(CommonGameAreas.ALLIANCE_WAR_RALLY_TAB);
+        return true;
     }
 
     /**
-     * Capture once, keep only green {@code +} rows, then skip a top rally that
-     * cannot hold the 120,000-troop join when a lower green {@code +} is visible.
+     * Prove War and choose a green {@code +} on the same captured frame.
+     * After Solo→Rally, recapture immediately if the Rally list has not painted.
      */
-    private ImageSearchResultData findJoinableGreenPlus() {
+    private WarJoinScan scanWarJoin(boolean afterRefresh) {
+        int frames = afterRefresh ? POST_REFRESH_SCAN_FRAMES : 1;
+        WarJoinScan last = WarJoinScan.closed();
+        for (int i = 0; i < frames; i++) {
+            last = scanWarJoinFrame();
+            if (last.plus() != null) {
+                return last;
+            }
+            // A normal scan can stop when War is gone. After Solo→Rally the first
+            // frame can still be mid-switch, so keep the remaining paint capture.
+            if (!afterRefresh && !last.warOpen()) {
+                return last;
+            }
+        }
+        return last;
+    }
+
+    private WarJoinScan scanWarJoinFrame() {
         RawImageData frame = emuManager.captureScreen(EMULATOR_NUMBER);
+        if (!isAllianceWarUiOpen(frame)) {
+            return WarJoinScan.closed();
+        }
+        return new WarJoinScan(true, findJoinableGreenPlus(frame));
+    }
+
+    private boolean isAllianceWarUiOpen(RawImageData frame) {
+        ImageSearchResultData title = emuManager.locatePattern(
+                EMULATOR_NUMBER,
+                frame,
+                ALLIANCE_WAR_TITLE,
+                CommonGameAreas.ALLIANCE_WAR_TITLE_AREA.topLeft(),
+                CommonGameAreas.ALLIANCE_WAR_TITLE_AREA.bottomRight(),
+                WAR_TITLE_THRESHOLD);
+        return title != null && title.isFound();
+    }
+
+    /**
+     * Keep only green {@code +} rows, then skip a top rally that cannot hold
+     * the 120,000-troop join when a lower green {@code +} is visible.
+     */
+    private ImageSearchResultData findJoinableGreenPlus(RawImageData frame) {
         List<ImageSearchResultData> matches = emuManager.locateAllPatterns(
                 EMULATOR_NUMBER,
                 frame,
@@ -742,27 +792,45 @@ abstract class AbstractBearBRoutine extends DelayedTask {
         if (matches == null || matches.isEmpty()) {
             return null;
         }
-        List<BearJoinCandidateSelector.Candidate> candidates = new ArrayList<>();
+        List<ImageSearchResultData> greens = new ArrayList<>();
         for (ImageSearchResultData match : matches) {
-            if (!BearJoinPlusGate.isJoinableGreen(frame, match)) {
-                continue;
+            if (BearJoinPlusGate.isJoinableGreen(frame, match)) {
+                greens.add(match);
             }
-            candidates.add(new BearJoinCandidateSelector.Candidate(match, readTroopFill(frame, match)));
+        }
+        if (greens.isEmpty()) {
+            return null;
+        }
+        greens.sort((left, right) -> Integer.compare(left.getPoint().row(), right.getPoint().row()));
+        BearJoinCandidateSelector.Candidate top = new BearJoinCandidateSelector.Candidate(
+                greens.get(0), readTroopFill(frame, greens.get(0)));
+        List<BearJoinCandidateSelector.Candidate> candidates = new ArrayList<>();
+        candidates.add(top);
+        if (BearJoinCandidateSelector.shouldReadLowerFills(top, greens.size())) {
+            for (int i = 1; i < greens.size(); i++) {
+                BearJoinCandidateSelector.Candidate lower = new BearJoinCandidateSelector.Candidate(
+                        greens.get(i), readTroopFill(frame, greens.get(i)));
+                candidates.add(lower);
+                if (lower.fill().isEmpty() || lower.fill().get().hasRoomForJoin()) {
+                    break;
+                }
+            }
         }
         ImageSearchResultData chosen = BearJoinCandidateSelector.choose(candidates);
-        if (chosen != null && candidates.size() > 1) {
-            BearJoinCandidateSelector.Candidate top = candidates.stream()
-                    .min((left, right) -> Integer.compare(left.plus().getPoint().row(), right.plus().getPoint().row()))
-                    .orElse(null);
-            if (top != null && top.plus() != chosen && top.fill().isPresent()
-                    && !top.fill().get().hasRoomForJoin()) {
-                logInfo(logLine("Skipping top rally with "
-                        + top.fill().get().remaining() + " room ("
-                        + top.fill().get().current() + "/" + top.fill().get().max()
-                        + "); joining lower green +"));
-            }
+        if (chosen != null && top.plus() != chosen && top.fill().isPresent()
+                && !top.fill().get().hasRoomForJoin()) {
+            logInfo(logLine("Skipping top rally with "
+                    + top.fill().get().remaining() + " room ("
+                    + top.fill().get().current() + "/" + top.fill().get().max()
+                    + "); joining lower green +"));
         }
         return chosen;
+    }
+
+    private record WarJoinScan(boolean warOpen, ImageSearchResultData plus) {
+        static WarJoinScan closed() {
+            return new WarJoinScan(false, null);
+        }
     }
 
     private Optional<BearRallyTroopFill.Fill> readTroopFill(RawImageData frame, ImageSearchResultData plus) {
@@ -843,23 +911,39 @@ abstract class AbstractBearBRoutine extends DelayedTask {
         }
         logInfo(logLine("War title confirmed; joining visible + until Own or window end"));
 
+        boolean afterRefresh = false;
         while (windowStillOpen()) {
             checkPreemption();
             if (callOwnRally && shouldLaunchOwnNow() && session != null && session.shouldJoinYieldToOwn()) {
                 logInfo(logLine("Own rally due; leaving War to yield"));
                 break;
             }
-            if (!ensureAllianceWarOpen()) {
-                logWarning(logLine("War UI lost during join pass; stopping Solo→Rally"));
-                break;
+
+            WarJoinScan scan = scanWarJoin(afterRefresh);
+            afterRefresh = false;
+            if (!scan.warOpen()) {
+                if (!ensureAllianceWarOpen()) {
+                    logWarning(logLine("War UI lost during join pass; stopping Solo→Rally"));
+                    break;
+                }
+                scan = scanWarJoin(false);
+                if (!scan.warOpen()) {
+                    logWarning(logLine("War UI lost during join pass; stopping Solo→Rally"));
+                    break;
+                }
             }
 
-            Boolean outcome = attemptJoinOneRally();
-            if (outcome == null) {
-                // No green + — refresh list and keep watching (do not leave War).
-                refreshWarRallyListViaSoloTab();
+            if (scan.plus() == null) {
+                logWarning(logLine("Zero joinable rallies detected (plus icon not present)"));
+                if (!refreshWarRallyListViaSoloTab(true)) {
+                    logWarning(logLine("War UI lost during join pass; stopping Solo→Rally"));
+                    break;
+                }
+                afterRefresh = true;
                 continue;
             }
+
+            Boolean outcome = attemptJoinOneRally(scan.plus());
             if (Boolean.TRUE.equals(outcome)) {
                 if (session != null) {
                     session.incrementJoinsOk();
@@ -871,7 +955,11 @@ abstract class AbstractBearBRoutine extends DelayedTask {
                 session.incrementJoinsFailed();
             }
             // Soft fail: refresh so a filled or blocked row does not stay on top.
-            refreshWarRallyListViaSoloTab();
+            if (!refreshWarRallyListViaSoloTab()) {
+                logWarning(logLine("War UI lost during join pass; stopping Solo→Rally"));
+                break;
+            }
+            afterRefresh = true;
         }
         navigationHelper.ensureCorrectScreenLocation(LaunchPoint.ANY);
     }
