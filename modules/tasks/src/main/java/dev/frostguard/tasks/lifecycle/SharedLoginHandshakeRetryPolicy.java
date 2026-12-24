@@ -30,6 +30,17 @@ final class SharedLoginHandshakeRetryPolicy {
      */
     static final Duration POST_BOOTSTRAP_SETTLE = Duration.ofSeconds(15);
 
+    /**
+     * Handshake VERIFY must not treat a flaky profile sheet as a failed character
+     * check. Bound sheet retries so a permanently unreadable profile cannot reopen
+     * until the session timeout.
+     */
+    static final int MAX_INCONCLUSIVE_VERIFY_READS = 6;
+
+    static boolean mayRetryInconclusiveVerify(int completedInconclusiveReads) {
+        return completedInconclusiveReads < MAX_INCONCLUSIVE_VERIFY_READS;
+    }
+
     private SharedLoginHandshakeRetryPolicy() {
     }
 

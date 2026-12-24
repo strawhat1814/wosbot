@@ -98,6 +98,29 @@ class SharedLoginHandshakeSessionTest {
     }
 
     @Test
+    void bothHomeWithoutLiveNamesGoesStraightToVerify() {
+        SharedLoginPair pair = pair(1L, "CharOne", 2L, "CharTwo");
+        SharedLoginHandshakeSession session = new SharedLoginHandshakeSession(pair);
+
+        session.next(1L, new SharedLoginObservation(false, true, null));
+        SharedLoginDirective verify = session.next(
+                2L, new SharedLoginObservation(false, true, null));
+        assertEquals(SharedLoginDirective.Action.VERIFY, verify.action());
+    }
+
+    @Test
+    void mixedHomeReconnectWithoutLiveNameWaitsForConnectedRead() {
+        SharedLoginPair pair = pair(1L, "CharOne", 2L, "CharTwo");
+        SharedLoginHandshakeSession session = new SharedLoginHandshakeSession(pair);
+
+        session.next(2L, new SharedLoginObservation(true, false, null));
+        SharedLoginDirective wait = session.next(
+                1L, new SharedLoginObservation(false, true, null));
+        assertEquals(SharedLoginDirective.Action.WAIT, wait.action());
+        assertTrue(wait.detail().contains("must read live character name"));
+    }
+
+    @Test
     void bothReconnectBootstrapsLowerIdThenResumesAssignment() {
         SharedLoginPair pair = pair(1L, "CharOne", 2L, "CharTwo");
         SharedLoginHandshakeSession session = new SharedLoginHandshakeSession(pair);

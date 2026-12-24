@@ -22,6 +22,8 @@ import dev.frostguard.vision.ocr.ResilientOcrExecutor;
 public class CharacterSwitchHelper {
 
     public static final int CHARACTER_SWITCH_RELOAD_DELAY_MS = 5000;
+    static final int PROFILE_SHEET_SETTLE_MS = 700;
+    static final int PROFILE_SHEET_READ_ATTEMPTS = 2;
 
     private final EmulatorController emu;
     private final String dev;
@@ -135,10 +137,29 @@ public class CharacterSwitchHelper {
     /**
      * Opens the profile sheet, OCRs the live character name/id, then closes it.
      * Returns null when the profile UI could not be read.
+     * One reopen is allowed when the sheet is blank or the name is junk: handshake
+     * verify is name-only when Character ID is unset, so a partial first read must
+     * not immediately fail the pair.
      */
     public LiveCharacter readLiveCharacter() {
+        LiveCharacter last = null;
+        for (int attempt = 1; attempt <= PROFILE_SHEET_READ_ATTEMPTS; attempt++) {
+            last = readLiveCharacterOnce();
+            if (usableLiveCharacter(last)) {
+                return last;
+            }
+            if (attempt < PROFILE_SHEET_READ_ATTEMPTS) {
+                log.debug("Profile sheet read unusable on attempt " + attempt
+                        + "/" + PROFILE_SHEET_READ_ATTEMPTS + "; reopening");
+                sleep(PROFILE_SHEET_SETTLE_MS);
+            }
+        }
+        return last;
+    }
+
+    private LiveCharacter readLiveCharacterOnce() {
         taps.tapInside(CommonGameAreas.PROFILE_AVATAR, 1, 500);
-        sleep(400);
+        sleep(PROFILE_SHEET_SETTLE_MS);
         String liveId = ocrRead(CommonGameAreas.CHARACTER_ID_OCR_AREA, idOcrCfg());
         String liveName = ocrRead(CommonGameAreas.CHARACTER_NAME_OCR_AREA, nameOcrCfg());
         emu.pressBack(dev);
@@ -147,6 +168,14 @@ public class CharacterSwitchHelper {
             return null;
         }
         return new LiveCharacter(liveName, liveId);
+    }
+
+    /**
+     * Handshake observe/verify is name-based when Character ID is unset, so a
+     * blank or junk name is not a usable sheet read even if the ID OCR landed.
+     */
+    static boolean usableLiveCharacter(LiveCharacter live) {
+        return live != null && !blank(live.name()) && live.name().trim().length() >= 4;
     }
 
     public record LiveCharacter(String name, String id) {

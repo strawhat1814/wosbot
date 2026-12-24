@@ -53,15 +53,20 @@ Roles follow the live character on the connected emulator:
 
 Inconclusive polls (neither home nor Reconnect) do not count as “disconnected”
 and must not force a Switch Character dance. City/World chrome (pets/intel/shop)
-counts as connected without opening the profile. Profile OCR runs on a cooldown
-and only trusted names (matching a paired character) are used — garbage OCR must
-not fail the handshake. Accidental Back opens “Quit Game?”; that dialog is
+counts as connected without opening the profile. When both sides are home, the
+session goes straight to VERIFY; observe must not open the profile just to read
+a live name. Profile OCR runs only when one side is connected and the other is
+on Reconnect, and only trusted names (matching a paired character) are used —
+garbage OCR must not fail the handshake. A blank or junk sheet read is retried
+on the same VERIFY step; it must not count as a failed owned-character check or
+restart the handshake. Accidental Back opens “Quit Game?”; that dialog is
 dismissed via Cancel before observe/verify. Login/promo ads use the same
 closeable-overlay dismisser as normal Initialize (no generic Back).
 
 After commit (or the both-home shortcut), both sides OCR-verify their owned
-character. A failed verify retries a bounded number of times; it does not fall
-back to the uncoordinated reconnect pause loop.
+character. Inconclusive sheet OCR retries the profile read without resetting
+the handshake. A conclusive mismatch retries a bounded number of times; it does
+not fall back to the uncoordinated reconnect pause loop.
 
 The switcher opens the avatar/profile sheet before Settings (with one Back+retry
 if Settings is missing). If Switch Character / Connect fails, the session aborts

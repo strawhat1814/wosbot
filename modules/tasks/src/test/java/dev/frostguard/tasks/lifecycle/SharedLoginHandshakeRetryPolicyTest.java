@@ -37,4 +37,12 @@ class SharedLoginHandshakeRetryPolicyTest {
         assertEquals(Duration.ofSeconds(30), SharedLoginHandshakeRetryPolicy.INCONCLUSIVE_BACK_COOLDOWN);
         assertEquals(Duration.ofSeconds(15), SharedLoginHandshakeRetryPolicy.POST_BOOTSTRAP_SETTLE);
     }
+
+    @Test
+    void retriesInconclusiveHandshakeVerifyWithoutResettingThePair() {
+        assertTrue(SharedLoginHandshakeRetryPolicy.mayRetryInconclusiveVerify(1));
+        assertTrue(SharedLoginHandshakeRetryPolicy.mayRetryInconclusiveVerify(5));
+        assertFalse(SharedLoginHandshakeRetryPolicy.mayRetryInconclusiveVerify(6));
+        assertEquals(6, SharedLoginHandshakeRetryPolicy.MAX_INCONCLUSIVE_VERIFY_READS);
+    }
 }

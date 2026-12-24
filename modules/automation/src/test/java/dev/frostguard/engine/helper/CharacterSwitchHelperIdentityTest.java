@@ -83,4 +83,13 @@ class CharacterSwitchHelperIdentityTest {
                 CharacterSwitchHelper.classifyLiveAgainstConfigured(
                         "Strawhat", null, new LiveCharacter("KUMNami", "279277402")));
     }
+
+    @Test
+    void retriesSheetWhenNameIsBlankOrJunk() {
+        assertFalse(CharacterSwitchHelper.usableLiveCharacter(null));
+        assertFalse(CharacterSwitchHelper.usableLiveCharacter(new LiveCharacter("", "")));
+        assertFalse(CharacterSwitchHelper.usableLiveCharacter(new LiveCharacter("v7", null)));
+        assertTrue(CharacterSwitchHelper.usableLiveCharacter(new LiveCharacter("KUMNami", null)));
+        assertFalse(CharacterSwitchHelper.usableLiveCharacter(new LiveCharacter(null, "279277402")));
+    }
 }

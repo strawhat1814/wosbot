@@ -135,6 +135,8 @@ public class InitializeRoutine extends DelayedTask {
 	private int quitGameDismissals = 0;
 	private Instant nextSharedLoginCharacterReadAt = Instant.EPOCH;
 	private Instant nextSharedLoginInconclusiveEscalateAt = Instant.EPOCH;
+	private String cachedSharedLoginLiveCharacterName;
+	private int sharedLoginInconclusiveVerifyReads;
 	private String lastVerifiedStartupState = "initialization started";
 	private RawImageData lastStartupFrame;
 	private final DiagnosticSnapshotStore startupSnapshots = DiagnosticSnapshotStore.forCurrentWorkspace();
@@ -1583,6 +1585,9 @@ public class InitializeRoutine extends DelayedTask {
 			trekExitHintDismissals = 0;
 			quitGameDismissals = 0;
 			nextSharedLoginInconclusiveEscalateAt = Instant.EPOCH;
+			nextSharedLoginCharacterReadAt = Instant.EPOCH;
+			cachedSharedLoginLiveCharacterName = null;
+			sharedLoginInconclusiveVerifyReads = 0;
 			SharedLoginHandshakeSession session = coordinator.join(pair);
 			logInfo("Shared login handshake attempt " + attempt
 					+ "/" + SharedLoginHandshakeRetryPolicy.MAX_OUTER_ATTEMPTS);
@@ -1625,6 +1630,16 @@ public class InitializeRoutine extends DelayedTask {
 			}
 			SharedLoginObservation observation = observeSharedLoginScreen(session.pair());
 			SharedLoginDirective directive = session.next(profile.getId(), observation);
+			if (needsSharedLoginLiveCharacterRead(directive, observation)) {
+				String trustedName = readTrustedSharedLoginLiveCharacter(session.pair());
+				if (trustedName != null) {
+					observation = new SharedLoginObservation(
+							observation.reconnectVisible(),
+							observation.homeVisible(),
+							trustedName);
+					directive = session.next(profile.getId(), observation);
+				}
+			}
 			logInfo("Shared login directive: " + directive.action()
 					+ (directive.detail() == null ? "" : " — " + directive.detail()));
 
@@ -1654,12 +1669,21 @@ public class InitializeRoutine extends DelayedTask {
 					// Cold Tips→loading after bootstrap often needs longer than a normal
 					// character-switch reload before home/Reconnect chrome is readable.
 					sleepTask(SharedLoginHandshakeRetryPolicy.POST_BOOTSTRAP_SETTLE.toMillis());
+					cachedSharedLoginLiveCharacterName = null;
 					session.markPrepReconnectDone(profile.getId());
 				}
 				case PREPARE_SWITCH_AND_COMMIT -> {
-					if (characterSwitchHelper.verifyCurrentCharacter(profile)) {
+					CharacterSwitchHelper.CharacterVerifyResult switcherLive =
+							classifySharedLoginCommitCharacter();
+					if (switcherLive == CharacterSwitchHelper.CharacterVerifyResult.MATCH) {
 						logInfo("Shared login switcher already on owned character; skipping Connect");
+						cachedSharedLoginLiveCharacterName = null;
 						session.markCommitFinished();
+						break;
+					}
+					if (switcherLive == CharacterSwitchHelper.CharacterVerifyResult.INCONCLUSIVE) {
+						logWarning("Shared login switcher character OCR inconclusive; not opening Switch Character yet");
+						sleepTask(1500);
 						break;
 					}
 					boolean switched = characterSwitchHelper.switchToCharacter(
@@ -1672,12 +1696,16 @@ public class InitializeRoutine extends DelayedTask {
 						logError("Shared login switcher Connect failed.");
 						return false;
 					}
+					cachedSharedLoginLiveCharacterName = null;
 					session.markCommitFinished();
 				}
 				case ARM_RECONNECT_AND_COMMIT -> {
 					if (!isReconnectVisible()) {
-						if (characterSwitchHelper.verifyCurrentCharacter(profile)) {
+						CharacterSwitchHelper.CharacterVerifyResult waiterLive =
+								classifySharedLoginCommitCharacter();
+						if (waiterLive == CharacterSwitchHelper.CharacterVerifyResult.MATCH) {
 							logInfo("Shared login waiter already on owned character (no Reconnect); skipping to verify");
+							cachedSharedLoginLiveCharacterName = null;
 							session.markCommitFinished();
 							break;
 						}
@@ -1698,11 +1726,31 @@ public class InitializeRoutine extends DelayedTask {
 						return false;
 					}
 					sleepTask(CharacterSwitchHelper.CHARACTER_SWITCH_RELOAD_DELAY_MS);
+					cachedSharedLoginLiveCharacterName = null;
 					session.markCommitFinished();
 				}
 				case VERIFY -> {
 					dismissQuitGameIfPresent();
-					boolean ok = characterSwitchHelper.verifyCurrentCharacter(profile);
+					CharacterSwitchHelper.CharacterVerifyResult verified =
+							classifySharedLoginHandshakeCharacter();
+					dismissQuitGameIfPresent();
+					if (verified == CharacterSwitchHelper.CharacterVerifyResult.INCONCLUSIVE) {
+						if (!SharedLoginHandshakeRetryPolicy.mayRetryInconclusiveVerify(
+								sharedLoginInconclusiveVerifyReads)) {
+							session.abort("Owned character OCR stayed inconclusive");
+							logError("Shared login handshake verify stayed inconclusive after "
+									+ sharedLoginInconclusiveVerifyReads
+									+ " sheet reads.");
+							return false;
+						}
+						logWarning("Shared login verify inconclusive ("
+								+ sharedLoginInconclusiveVerifyReads + "/"
+								+ SharedLoginHandshakeRetryPolicy.MAX_INCONCLUSIVE_VERIFY_READS
+								+ "); retrying profile sheet without resetting handshake");
+						sleepTask(1500);
+						break;
+					}
+					boolean ok = verified == CharacterSwitchHelper.CharacterVerifyResult.MATCH;
 					SharedLoginDirective after = session.reportVerify(profile.getId(), ok);
 					logInfo("Shared login verify=" + ok + " next=" + after.action()
 							+ (after.detail() == null ? "" : " — " + after.detail()));
@@ -1788,6 +1836,72 @@ public class InitializeRoutine extends DelayedTask {
 	}
 
 	/**
+	 * Handshake VERIFY retries a flaky sheet locally. Inconclusive OCR is not a
+	 * failed owned-character check and must not reset the pair into another
+	 * observe/verify cycle.
+	 */
+	private CharacterSwitchHelper.CharacterVerifyResult classifySharedLoginHandshakeCharacter() {
+		checkPreemption();
+		dismissQuitGameIfPresent();
+		CharacterSwitchHelper.CharacterVerifyResult last =
+				characterSwitchHelper.classifyCurrentCharacter(profile);
+		dismissQuitGameIfPresent();
+		if (last == CharacterSwitchHelper.CharacterVerifyResult.INCONCLUSIVE) {
+			sharedLoginInconclusiveVerifyReads++;
+		}
+		return last;
+	}
+
+	/** One owned-character classify for switcher/waiter skip decisions. */
+	private CharacterSwitchHelper.CharacterVerifyResult classifySharedLoginCommitCharacter() {
+		dismissQuitGameIfPresent();
+		CharacterSwitchHelper.CharacterVerifyResult result =
+				characterSwitchHelper.classifyCurrentCharacter(profile);
+		dismissQuitGameIfPresent();
+		return result;
+	}
+
+	private boolean needsSharedLoginLiveCharacterRead(
+			SharedLoginDirective directive,
+			SharedLoginObservation observation) {
+		if (directive == null || observation == null || !observation.connected()) {
+			return false;
+		}
+		if (cachedSharedLoginLiveCharacterName != null) {
+			return false;
+		}
+		String detail = directive.detail();
+		if (detail == null) {
+			return false;
+		}
+		if (!detail.contains("must read live character name")
+				&& !detail.contains("unmatched; re-reading connected side")) {
+			return false;
+		}
+		return !Instant.now().isBefore(nextSharedLoginCharacterReadAt);
+	}
+
+	private String readTrustedSharedLoginLiveCharacter(SharedLoginPair pair) {
+		if (Instant.now().isBefore(nextSharedLoginCharacterReadAt)) {
+			return cachedSharedLoginLiveCharacterName;
+		}
+		nextSharedLoginCharacterReadAt = Instant.now()
+				.plusMillis(SHARED_LOGIN_CHARACTER_READ_COOLDOWN_MS);
+		dismissQuitGameIfPresent();
+		CharacterSwitchHelper.LiveCharacter live = characterSwitchHelper.readLiveCharacter();
+		dismissQuitGameIfPresent();
+		if (live != null && pair.matchesEitherCharacterName(live.name())) {
+			cachedSharedLoginLiveCharacterName = live.name().trim();
+			logInfo("Shared login: trusted live character '" + cachedSharedLoginLiveCharacterName + "'");
+			return cachedSharedLoginLiveCharacterName;
+		}
+		if (live != null && live.name() != null && !live.name().isBlank()) {
+			logInfo("Shared login: ignoring untrusted live OCR '" + live.name() + "'");
+		}
+		return null;
+	}
+
+	/**
 	 * When observe cannot find Home/Reconnect and overlays did not clear, leave mid-task
 	 * UI with a few Backs (Quit Game Cancel after each). Avoids handshake timeouts while
 	 * one emulator sits on War/Intel/formation with the peer already home.
@@ -1823,6 +1937,7 @@ public class InitializeRoutine extends DelayedTask {
 		dismissQuitGameIfPresent();
 		boolean reconnect = isReconnectVisible();
 		if (reconnect) {
+			cachedSharedLoginLiveCharacterName = null;
 			return new SharedLoginObservation(true, false, null);
 		}
 		boolean inGame = searchForHomeScreen() || searchForSharedLoginGameplayChrome();
@@ -1835,25 +1950,11 @@ public class InitializeRoutine extends DelayedTask {
 			return new SharedLoginObservation(false, false, null);
 		}
 
-		// City/World chrome is enough to count as connected. When both sides report that,
-		// the session goes straight to VERIFY (owned-character check) without needing OCR
-		// names for role assignment. Only read the avatar on a cooldown, and only trust
-		// names that match a paired character (garbage like "Be" / "Cgo I goo" is ignored).
-		String trustedName = null;
-		if (!Instant.now().isBefore(nextSharedLoginCharacterReadAt)) {
-			nextSharedLoginCharacterReadAt = Instant.now()
-					.plusMillis(SHARED_LOGIN_CHARACTER_READ_COOLDOWN_MS);
-			dismissQuitGameIfPresent();
-			CharacterSwitchHelper.LiveCharacter live = characterSwitchHelper.readLiveCharacter();
-			dismissQuitGameIfPresent();
-			if (live != null && pair.matchesEitherCharacterName(live.name())) {
-				trustedName = live.name().trim();
-				logInfo("Shared login: trusted live character '" + trustedName + "'");
-			} else if (live != null && live.name() != null && !live.name().isBlank()) {
-				logInfo("Shared login: ignoring untrusted live OCR '" + live.name() + "'");
-			}
-		}
-		return new SharedLoginObservation(false, true, trustedName);
+		// City/World chrome is enough to count as connected. Both-home VERIFY does the
+		// owned-character sheet read. Live names are requested only when one side is
+		// on Reconnect, and a cached trusted name is reused so later polls do not
+		// reopen the profile.
+		return new SharedLoginObservation(false, true, cachedSharedLoginLiveCharacterName);
 	}
 
 	/**
