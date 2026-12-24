@@ -412,6 +412,9 @@ public abstract class EmulatorInstance {
     // --- caching ---
 
     protected IDevice getCachedDevice(String idx) throws InterruptedException {
+        if (devCache == null || devExpiry == null) {
+            return findDevice(idx);
+        }
         long now = System.currentTimeMillis();
         IDevice d = devCache.get(idx); Long ts = devExpiry.get(idx);
         if (d != null && ts != null && now - ts < 30_000 && d.isOnline()) return d;
@@ -420,9 +423,19 @@ public abstract class EmulatorInstance {
         return d;
     }
 
-    protected void invalidateDeviceCache(String idx) { devCache.remove(idx); devExpiry.remove(idx); }
+    protected void invalidateDeviceCache(String idx) {
+        if (devCache != null) {
+            devCache.remove(idx);
+        }
+        if (devExpiry != null) {
+            devExpiry.remove(idx);
+        }
+    }
 
     protected boolean isRunningCached(String idx) {
+        if (runCache == null || runExpiry == null) {
+            return isRunning(idx);
+        }
         long now = System.currentTimeMillis();
         Boolean v = runCache.get(idx); Long ts = runExpiry.get(idx);
         if (v != null && ts != null && now - ts < 5_000) return v;
@@ -431,13 +444,20 @@ public abstract class EmulatorInstance {
         return live;
     }
 
-    protected void invalidateRunningStatusCache(String idx) { runCache.remove(idx); runExpiry.remove(idx); }
+    protected void invalidateRunningStatusCache(String idx) {
+        if (runCache != null) {
+            runCache.remove(idx);
+        }
+        if (runExpiry != null) {
+            runExpiry.remove(idx);
+        }
+    }
     public void invalidateAllCaches(String idx) { invalidateDeviceCache(idx); invalidateRunningStatusCache(idx); }
 
     // --- 3-phase retry ---
 
     protected <T> T withRetries(String idx, Function<IDevice, T> action, String tag) {
-        if (!isRunning(idx)) LOG.warn("Device {} appears offline before {} — will attempt retries", idx, tag);
+        if (!isRunningCached(idx)) LOG.warn("Device {} appears offline before {} — will attempt retries", idx, tag);
 
         // Never close/relaunch LDPlayer while ADB is in coordinated recovery or
         // cooldown — multi-boot connect timeouts open the breaker, and treating
@@ -469,6 +489,7 @@ public abstract class EmulatorInstance {
         try { closeEmulator(idx); sleep(5000); launchEmulator(idx); sleep(15000); }
         catch (Exception e) { throw new ADBConnectionException("Recovery failed for " + tag, e); }
 
+        invalidateAllCaches(idx);
         // Phase 3: post-restart retries
         result = retryLoop(idx, action, tag, "post-restart ");
         if (result != null) return result;
@@ -493,6 +514,9 @@ public abstract class EmulatorInstance {
     }
 
     private <T> T retryLoop(String idx, Function<IDevice, T> action, String tag, String prefix) {
+        // Taps reuse the 30 s device cache. A live ADB scan runs only after a miss
+        // or a failed action, matching screencap's getCachedDevice() path.
+        boolean liveProbe = false;
         for (int i = 1; i <= RETRY_CEILING; i++) {
             if (Thread.currentThread().isInterrupted())
                 throw new ADBConnectionException("Interrupted during " + prefix + tag);
@@ -500,8 +524,10 @@ public abstract class EmulatorInstance {
                 return null;
             }
             try {
-                IDevice d = findDevice(idx);
+                IDevice d = liveProbe ? findDevice(idx) : getCachedDevice(idx);
                 if (d == null) {
+                    liveProbe = true;
+                    invalidateDeviceCache(idx);
                     if (i == RETRY_CEILING / 2
                             && circuitBreaker.isCaptureAllowed()
                             && allowsEmulatorRestartRecovery(tag)) {
@@ -510,12 +536,23 @@ public abstract class EmulatorInstance {
                     sleep(INTER_RETRY_MS / 2);
                     continue;
                 }
-                if (!d.isOnline()) { sleep(2000); continue; }
+                if (!d.isOnline()) {
+                    liveProbe = true;
+                    invalidateDeviceCache(idx);
+                    sleep(2000);
+                    continue;
+                }
+                if (liveProbe && devCache != null && devExpiry != null) {
+                    devCache.put(idx, d);
+                    devExpiry.put(idx, System.currentTimeMillis());
+                }
                 return action.apply(d);
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
                 throw new ADBConnectionException("Interrupted during " + prefix + tag, e);
             } catch (Exception e) {
+                liveProbe = true;
+                invalidateAllCaches(idx);
                 LOG.warn("{}Attempt {}/{} for {}: {}", prefix, i, RETRY_CEILING, tag, e.getMessage());
                 circuitBreaker.recordFailure(e.getMessage());
                 if (i >= RETRY_CEILING - 2
