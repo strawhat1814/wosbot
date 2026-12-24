@@ -65,8 +65,9 @@ closeable-overlay dismisser as normal Initialize (no generic Back).
 
 After commit (or the both-home shortcut), both sides OCR-verify their owned
 character. Inconclusive sheet OCR retries the profile read without resetting
-the handshake. A conclusive mismatch retries a bounded number of times; it does
-not fall back to the uncoordinated reconnect pause loop.
+the handshake. After a conclusive report, that side waits for the peer without
+reopening the profile. A conclusive mismatch retries a bounded number of times;
+it does not fall back to the uncoordinated reconnect pause loop.
 
 The switcher opens the avatar/profile sheet before Settings (with one Back+retry
 if Settings is missing). If Switch Character / Connect fails, the session aborts

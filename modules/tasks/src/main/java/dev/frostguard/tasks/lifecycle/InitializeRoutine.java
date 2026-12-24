@@ -137,6 +137,7 @@ public class InitializeRoutine extends DelayedTask {
 	private Instant nextSharedLoginInconclusiveEscalateAt = Instant.EPOCH;
 	private String cachedSharedLoginLiveCharacterName;
 	private int sharedLoginInconclusiveVerifyReads;
+	private boolean sharedLoginVerifySubmitted;
 	private String lastVerifiedStartupState = "initialization started";
 	private RawImageData lastStartupFrame;
 	private final DiagnosticSnapshotStore startupSnapshots = DiagnosticSnapshotStore.forCurrentWorkspace();
@@ -1588,6 +1589,7 @@ public class InitializeRoutine extends DelayedTask {
 			nextSharedLoginCharacterReadAt = Instant.EPOCH;
 			cachedSharedLoginLiveCharacterName = null;
 			sharedLoginInconclusiveVerifyReads = 0;
+			sharedLoginVerifySubmitted = false;
 			SharedLoginHandshakeSession session = coordinator.join(pair);
 			logInfo("Shared login handshake attempt " + attempt
 					+ "/" + SharedLoginHandshakeRetryPolicy.MAX_OUTER_ATTEMPTS);
@@ -1627,6 +1629,9 @@ public class InitializeRoutine extends DelayedTask {
 			if (session.isFailed()) {
 				logError("Shared login handshake failed: " + session.failureReason());
 				return false;
+			}
+			if (session.phase() != SharedLoginHandshakeSession.Phase.VERIFY) {
+				sharedLoginVerifySubmitted = false;
 			}
 			SharedLoginObservation observation = observeSharedLoginScreen(session.pair());
 			SharedLoginDirective directive = session.next(profile.getId(), observation);
@@ -1730,6 +1735,10 @@ public class InitializeRoutine extends DelayedTask {
 					session.markCommitFinished();
 				}
 				case VERIFY -> {
+					if (sharedLoginVerifySubmitted) {
+						sleepTask(1500);
+						break;
+					}
 					dismissQuitGameIfPresent();
 					CharacterSwitchHelper.CharacterVerifyResult verified =
 							classifySharedLoginHandshakeCharacter();
@@ -1751,6 +1760,7 @@ public class InitializeRoutine extends DelayedTask {
 						break;
 					}
 					boolean ok = verified == CharacterSwitchHelper.CharacterVerifyResult.MATCH;
+					sharedLoginVerifySubmitted = true;
 					SharedLoginDirective after = session.reportVerify(profile.getId(), ok);
 					logInfo("Shared login verify=" + ok + " next=" + after.action()
 							+ (after.detail() == null ? "" : " — " + after.detail()));

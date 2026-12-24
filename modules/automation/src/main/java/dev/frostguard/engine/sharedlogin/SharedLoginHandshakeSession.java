@@ -17,7 +17,7 @@ public final class SharedLoginHandshakeSession {
     public static final Duration SESSION_TIMEOUT = Duration.ofMinutes(8);
     public static final int MAX_ATTEMPTS = 3;
 
-    enum Phase {
+    public enum Phase {
         WAITING_PEER,
         OBSERVING,
         PREP,
