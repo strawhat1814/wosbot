@@ -36,4 +36,5 @@ button when that icon is visible; otherwise it skips the tab taps.
 
 A join is confirmed only when the War title is visible again after Deploy.
 Deploy disappearing without that title is an unknown outcome and is not counted
-as a join.
+as a join. Confirmed joins and own rallies increment the daily Telegram
+counters `Bear Trap Rallies Joined` and `Bear Trap Own Rallies`.

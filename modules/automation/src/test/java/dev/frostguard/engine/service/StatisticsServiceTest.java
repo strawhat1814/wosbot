@@ -78,12 +78,18 @@ class StatisticsServiceTest {
         for (int i = 1; i <= 12; i++) {
             data.getDailyCounters().put("Daily " + i, i);
         }
+        data.getDailyCounters().put("Bear Trap Rallies Joined", 57);
+        data.getDailyCounters().put("Bear Trap Own Rallies", 5);
 
         String body = service.buildTelegramDailyStatsBody(List.of(
                 new StatisticsService.ProfileStatsSlice("Kevin", data, 0)));
 
         assertTrue(body.contains("Daily statistics") || body.contains("Daily"));
         assertTrue(body.contains("Daily 12"));
+        assertTrue(body.contains("Bear Trap Rallies Joined"));
+        assertTrue(body.contains("Bear Trap Own Rallies"));
+        assertTrue(body.contains("`57`"));
+        assertTrue(body.contains("`5`"));
         assertFalse(body.contains("more"));
     }
 

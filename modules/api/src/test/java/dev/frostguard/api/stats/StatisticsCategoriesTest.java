@@ -10,6 +10,8 @@ class StatisticsCategoriesTest {
     void knownCountersMapToExpectedCategories() {
         assertEquals("Economy", StatisticsCategories.categoryFor("Gather Marches Deployed"));
         assertEquals("Combat", StatisticsCategories.categoryFor("Arena Battles Won"));
+        assertEquals("Combat", StatisticsCategories.categoryFor(StatisticsCategories.BEAR_TRAP_RALLIES_JOINED));
+        assertEquals("Combat", StatisticsCategories.categoryFor(StatisticsCategories.BEAR_TRAP_OWN_RALLIES));
         assertEquals("Other", StatisticsCategories.categoryFor("Something Unknown"));
     }
 }

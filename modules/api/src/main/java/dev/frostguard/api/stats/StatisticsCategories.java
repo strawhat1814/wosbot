@@ -9,6 +9,9 @@ import java.util.Map;
  */
 public final class StatisticsCategories {
 
+    public static final String BEAR_TRAP_RALLIES_JOINED = "Bear Trap Rallies Joined";
+    public static final String BEAR_TRAP_OWN_RALLIES = "Bear Trap Own Rallies";
+
     public static final List<String> CATEGORY_ORDER = List.of(
             "Combat",
             "Intel & Exploration",
@@ -29,8 +32,8 @@ public final class StatisticsCategories {
         COUNTER_CATEGORIES.put("Exploration Fights Won", "Combat");
         COUNTER_CATEGORIES.put("Exploration Fights Lost", "Combat");
         COUNTER_CATEGORIES.put("Polar Terror Rallies Deployed", "Combat");
-        COUNTER_CATEGORIES.put("Bear Trap Rallies Joined", "Combat");
-        COUNTER_CATEGORIES.put("Bear Trap Own Rallies", "Combat");
+        COUNTER_CATEGORIES.put(BEAR_TRAP_RALLIES_JOINED, "Combat");
+        COUNTER_CATEGORIES.put(BEAR_TRAP_OWN_RALLIES, "Combat");
         COUNTER_CATEGORIES.put("Manual Rally Joins", "Combat");
 
         // Intel & Exploration

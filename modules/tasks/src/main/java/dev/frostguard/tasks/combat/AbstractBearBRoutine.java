@@ -46,6 +46,7 @@ import dev.frostguard.api.domain.ImageSearchResultData;
 import dev.frostguard.api.domain.OcrSettingsData;
 import dev.frostguard.api.domain.PointData;
 import dev.frostguard.api.domain.RawImageData;
+import dev.frostguard.api.stats.StatisticsCategories;
 import dev.frostguard.engine.helper.BearTrapHelper;
 import dev.frostguard.engine.helper.TemplateSearchHelper.SearchConfig;
 import dev.frostguard.engine.nav.CommonGameAreas;
@@ -60,6 +61,7 @@ import dev.frostguard.engine.schedule.TaskQueue;
 import dev.frostguard.engine.service.BotOcrEngine;
 import dev.frostguard.engine.service.ConfigService;
 import dev.frostguard.engine.service.ScheduleService;
+import dev.frostguard.engine.service.StatisticsService;
 import dev.frostguard.engine.service.TelegramBotService;
 import dev.frostguard.vision.convert.GameTimeUtils;
 import dev.frostguard.vision.convert.RegexNumberParser;
@@ -405,6 +407,8 @@ abstract class AbstractBearBRoutine extends DelayedTask {
     }
 
     protected void markOwnSuccess(long marchSeconds) {
+        StatisticsService.obtain().addToCounter(
+                profile, StatisticsCategories.BEAR_TRAP_OWN_RALLIES, 1);
         if (session == null) {
             return;
         }
@@ -961,6 +965,8 @@ abstract class AbstractBearBRoutine extends DelayedTask {
             consecutiveEmptyRefreshes = 0;
             JoinAttemptResult outcome = attemptJoinOneRally(scan.plus());
             if (outcome == JoinAttemptResult.JOINED) {
+                StatisticsService.obtain().addToCounter(
+                        profile, StatisticsCategories.BEAR_TRAP_RALLIES_JOINED, 1);
                 if (session != null) {
                     session.incrementJoinsOk();
                 }

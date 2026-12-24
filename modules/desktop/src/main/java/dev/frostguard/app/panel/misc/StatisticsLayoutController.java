@@ -40,6 +40,8 @@ public class StatisticsLayoutController extends AbstractProfileController {
         COUNTER_CATEGORIES.put("Arena Refreshes", "Combat");
         COUNTER_CATEGORIES.put("Exploration Fights Won", "Combat");
         COUNTER_CATEGORIES.put("Exploration Fights Lost", "Combat");
+        COUNTER_CATEGORIES.put("Bear Trap Rallies Joined", "Combat");
+        COUNTER_CATEGORIES.put("Bear Trap Own Rallies", "Combat");
         // Intel & Exploration
         COUNTER_CATEGORIES.put("Intel Beast", "Intel & Exploration");
         COUNTER_CATEGORIES.put("Intel Survivor Camps", "Intel & Exploration");

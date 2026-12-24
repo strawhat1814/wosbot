@@ -9,6 +9,7 @@ import dev.frostguard.api.domain.ImageSearchResultData;
 import dev.frostguard.api.domain.PointData;
 import dev.frostguard.api.domain.RawImageData;
 import dev.frostguard.api.domain.OcrSettingsData;
+import dev.frostguard.api.stats.StatisticsCategories;
 import dev.frostguard.engine.helper.BearTrapHelper;
 import dev.frostguard.engine.helper.TemplateSearchHelper.SearchConfig;
 import dev.frostguard.engine.schedule.DelayedTask;
@@ -18,6 +19,7 @@ import dev.frostguard.engine.schedule.TaskQueue;
 import dev.frostguard.engine.service.BotOcrEngine;
 import dev.frostguard.engine.service.ConfigService;
 import dev.frostguard.engine.service.ProfileService;
+import dev.frostguard.engine.service.StatisticsService;
 import dev.frostguard.engine.service.TelegramBotService;
 import dev.frostguard.vision.convert.GameTimeUtils;
 import dev.frostguard.vision.convert.RegexNumberParser;
@@ -577,6 +579,8 @@ private void tryStartOwnRallyFlow(long secondsRemaining) {
 
                 logInfo(routineLogBearTrapLine("Own rally started finished cleanly, returning in: " + returnTime.format(TIME_FORMATTER)));
                 ownRalliesCalled++;
+                StatisticsService.obtain().addToCounter(
+                        profile, StatisticsCategories.BEAR_TRAP_OWN_RALLIES, 1);
                 ownRallyActive.set(true);
                 queueRallyFlagReset(marchDurationSeconds);
                 sleepTask(500);
@@ -844,6 +848,8 @@ private void manageJoinRallies(int freeMarches) {
             if (Boolean.TRUE.equals(outcome)) {
                 joinsSucceeded++;
                 joinsAccepted++;
+                StatisticsService.obtain().addToCounter(
+                        profile, StatisticsCategories.BEAR_TRAP_RALLIES_JOINED, 1);
             } else {
                 joinsFailed++;
             }
