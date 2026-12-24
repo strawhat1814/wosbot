@@ -147,10 +147,26 @@ public class DeploymentHelper {
 
     /** The formation screen offers to train troops instead of deploying them: there are none to send. */
     public boolean hasNoDeployableTroops() {
-        ImageSearchResultData trainButton = templates.locatePattern(
+        return hasNoDeployableTroops(emu.captureScreen(device));
+    }
+
+    /**
+     * One capture is enough: a present Troop Training button is the no-troops
+     * signal, and a miss means troops are available. A second attempt only
+     * slept 200 ms on the common troops-present path.
+     */
+    public boolean hasNoDeployableTroops(RawImageData frame) {
+        if (frame == null) {
+            return false;
+        }
+        ImageSearchResultData trainButton = emu.locatePattern(
+                device,
+                frame,
                 TemplatesEnum.RALLY_TROOP_TRAINING_BUTTON,
-                search(CommonGameAreas.RALLY_TROOP_TRAINING_AREA, 2, 85));
-        if (trainButton.isFound()) {
+                CommonGameAreas.RALLY_TROOP_TRAINING_AREA.topLeft(),
+                CommonGameAreas.RALLY_TROOP_TRAINING_AREA.bottomRight(),
+                85);
+        if (trainButton != null && trainButton.isFound()) {
             log.warn("No deployable troops: Troop Training button at " + trainButton.getPoint()
                     + " score=" + trainButton.getMatchScore());
             return true;
