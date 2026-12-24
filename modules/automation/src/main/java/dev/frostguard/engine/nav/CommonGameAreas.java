@@ -230,6 +230,11 @@ public final class CommonGameAreas {
     public static final int ALLIANCE_WAR_RALLY_TROOPS_RIGHT        = 545;
     public static final int ALLIANCE_WAR_RALLY_TROOPS_ABOVE_PLUS   = 86;
     public static final int ALLIANCE_WAR_RALLY_TROOPS_BELOW_TOP    = 45;
+    // Join + column on saved War frames: green button x=611–670, template match
+    // at (622, 372). Y covers the list between the Rally tabs and Auto-Join;
+    // saved fixtures show only the first card, so the column x is measured and
+    // the list y stays wide enough for lower rows.
+    public static final AreaData ALLIANCE_WAR_JOIN_PLUS_AREA       = region(590, 160, 690, 1120);
     public static final AreaData ALLIANCE_AUTOJOIN_MENU_BUTTON     = region(260, 1200, 450, 1240);
     public static final AreaData ALLIANCE_AUTOJOIN_DISABLE_BUTTON  = region(120, 1069, 249, 1122);
 
@@ -245,6 +250,9 @@ public final class CommonGameAreas {
     // Equalize sits in the bottom button bar, but its x shifts once a profile unlocks the Balance
     // button beside it, so it is matched inside the bar rather than tapped at a fixed point.
     public static final AreaData RALLY_BOTTOM_BUTTON_BAR      = region(0, 1130, 460, 1279);
+    // Bear join Deploy is the right-side button, not the left Equalize bar.
+    // Saved join-formation frames match bearDeployButton.png at (493, 1196).
+    public static final AreaData BEAR_JOIN_DEPLOY_AREA        = region(460, 1160, 640, 1279);
     public static final AreaData RALLY_TROOP_TRAINING_AREA    = region(190, 900, 530, 1060);
     public static final AreaData RALLY_MARCH_QUEUE_FULL_AREA  = region(220, 300, 500, 380);
     public static final PointData RALLY_MARCH_QUEUE_FULL_CLOSE = point(640, 338);

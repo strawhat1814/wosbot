@@ -4,6 +4,7 @@ import dev.frostguard.api.configs.ConfigurationKeyEnum;
 import dev.frostguard.api.configs.TemplatesEnum;
 import dev.frostguard.api.configs.TpDailyTaskEnum;
 import dev.frostguard.api.domain.AccountDescriptor;
+import dev.frostguard.api.domain.AreaData;
 import dev.frostguard.api.domain.FormationSlots;
 import dev.frostguard.api.domain.ImageSearchResultData;
 import dev.frostguard.api.domain.PointData;
@@ -12,6 +13,7 @@ import dev.frostguard.api.domain.OcrSettingsData;
 import dev.frostguard.api.stats.StatisticsCategories;
 import dev.frostguard.engine.helper.BearTrapHelper;
 import dev.frostguard.engine.helper.TemplateSearchHelper.SearchConfig;
+import dev.frostguard.engine.nav.CommonGameAreas;
 import dev.frostguard.engine.schedule.DelayedTask;
 import dev.frostguard.engine.schedule.BearTrapParticipationSchedule;
 import dev.frostguard.engine.schedule.LaunchPoint;
@@ -22,6 +24,7 @@ import dev.frostguard.engine.service.ProfileService;
 import dev.frostguard.engine.service.StatisticsService;
 import dev.frostguard.engine.service.TelegramBotService;
 import dev.frostguard.vision.convert.GameTimeUtils;
+import dev.frostguard.vision.convert.ImageConverter;
 import dev.frostguard.vision.convert.RegexNumberParser;
 import dev.frostguard.vision.ocr.ResilientOcrExecutor;
 import java.awt.*;
@@ -874,7 +877,7 @@ private void manageJoinRallies(int freeMarches) {
         logInfo(routineLogBearTrapLine("Joining rally with flag #" + selectedFlag + " (rotation: " + joinFlags + ")"));
 
         tapInside(plusIcon.getPoint(), plusIcon.getPoint(), 1, 100);
-        sleepTask(300);
+        pollJoinFormationFrame();
 
         if (!marchHelper.selectFlag(selectedFlag)) {
             logWarning(routineLogBearTrapLine(
@@ -888,44 +891,36 @@ private void manageJoinRallies(int freeMarches) {
 
     private ImageSearchResultData findJoinableGreenPlus() {
         RawImageData frame = emuManager.captureScreen(EMULATOR_NUMBER);
+        AreaData plusArea = CommonGameAreas.ALLIANCE_WAR_JOIN_PLUS_AREA;
         List<ImageSearchResultData> matches = emuManager.locateAllPatterns(
                 EMULATOR_NUMBER,
                 frame,
                 BEAR_JOIN_PLUS_ICON,
-                new PointData(0, 0),
-                new PointData(720, 1280),
+                plusArea.topLeft(),
+                plusArea.bottomRight(),
                 90,
                 8);
         if (matches == null || matches.isEmpty()) {
             return null;
         }
+        java.awt.image.BufferedImage colour = ImageConverter.toBufferedImage(frame);
         return matches.stream()
-                .filter(match -> BearJoinPlusGate.isJoinableGreen(frame, match))
+                .filter(match -> match != null && match.isFound() && match.hasMatchedArea()
+                        && BearJoinPlusGate.isJoinableGreen(colour, match.getMatchedArea()))
                 .min(Comparator.comparingInt(match -> match.getPoint().row()))
                 .orElse(null);
     }
 
     private Boolean continueJoinAfterPlusTap() {
-
-        if (deploymentHelper.hasNoDeployableTroops()) {
+        RawImageData formation = pollJoinFormationFrame();
+        if (deploymentHelper.hasNoDeployableTroops(formation)) {
             logWarning(routineLogBearTrapLine("No deployable troops on join formation; aborting"));
             abortJoinFormationScreen();
             return false;
         }
-        if (deploymentHelper.isDeployCostRed()) {
-            logWarning(routineLogBearTrapLine("Deploy stamina cost is red; aborting join"));
-            abortJoinFormationScreen();
-            return false;
-        }
 
-        ImageSearchResultData deploy = templateSearchHelper.locatePattern(
-                BEAR_DEPLOY_BUTTON,
-                SearchConfig.builder()
-                        .withThreshold(90)
-                        .withMaxAttempts(TEMPLATE_SEARCH_RETRIES_MAX_VALUE)
-                        .build());
-
-        if (!deploy.isFound()) {
+        ImageSearchResultData deploy = locateJoinDeploy(formation);
+        if (deploy == null || !deploy.isFound()) {
             logWarning(routineLogBearTrapLine("Deploy button not detected after selecting flag."));
             abortJoinFormationScreen();
             return false;
@@ -934,9 +929,7 @@ private void manageJoinRallies(int freeMarches) {
         tapInside(deploy);
         // Stay fast: do not wait for the rally to "prove" capacity. Watch for failure
         // signals and abort to the next plus-icon immediately.
-        sleepTask(350);
-
-        if (isAllianceWarUiOpen()) {
+        if (pollJoinConfirmed()) {
             logInfo(routineLogBearTrapLine("Rally join confirmed by War title after Deploy"));
             return true;
         }
@@ -955,13 +948,8 @@ private void manageJoinRallies(int freeMarches) {
 
         // Fast-filling alliance rallies: Deploy tap lands after capacity is gone and the
         // formation screen stays up. Leaving it parked until that rally ends blocks further joins.
-        ImageSearchResultData stillDeploy = templateSearchHelper.locatePattern(
-                BEAR_DEPLOY_BUTTON,
-                SearchConfig.builder()
-                        .withThreshold(90)
-                        .withMaxAttempts(1)
-                        .build());
-        if (stillDeploy.isFound()) {
+        ImageSearchResultData stillDeploy = locateJoinDeploy(emuManager.captureScreen(EMULATOR_NUMBER));
+        if (stillDeploy != null && stillDeploy.isFound()) {
             logWarning(routineLogBearTrapLine(
                     "Deploy still present after tap — rally likely filled; aborting to try another"));
             abortJoinFormationScreen();
@@ -981,6 +969,76 @@ private void manageJoinRallies(int freeMarches) {
                         .withMaxAttempts(2)
                         .build());
         return title.isFound();
+    }
+
+    private boolean isAllianceWarUiOpen(RawImageData frame) {
+        ImageSearchResultData title = emuManager.locatePattern(
+                EMULATOR_NUMBER,
+                frame,
+                ALLIANCE_WAR_TITLE,
+                CommonGameAreas.ALLIANCE_WAR_TITLE_AREA.topLeft(),
+                CommonGameAreas.ALLIANCE_WAR_TITLE_AREA.bottomRight(),
+                90);
+        return title != null && title.isFound();
+    }
+
+    private RawImageData pollJoinFormationFrame() {
+        long deadline = System.currentTimeMillis() + 900L;
+        RawImageData last = null;
+        while (true) {
+            checkPreemption();
+            last = emuManager.captureScreen(EMULATOR_NUMBER);
+            if (isJoinFormationReady(last) || System.currentTimeMillis() >= deadline) {
+                return last;
+            }
+            sleepTask(50);
+        }
+    }
+
+    private boolean pollJoinConfirmed() {
+        long deadline = System.currentTimeMillis() + 800L;
+        while (true) {
+            checkPreemption();
+            RawImageData frame = emuManager.captureScreen(EMULATOR_NUMBER);
+            if (isAllianceWarUiOpen(frame)) {
+                return true;
+            }
+            if (System.currentTimeMillis() >= deadline) {
+                return false;
+            }
+            sleepTask(50);
+        }
+    }
+
+    private boolean isJoinFormationReady(RawImageData frame) {
+        if (frame == null) {
+            return false;
+        }
+        ImageSearchResultData training = emuManager.locatePattern(
+                EMULATOR_NUMBER,
+                frame,
+                RALLY_TROOP_TRAINING_BUTTON,
+                CommonGameAreas.RALLY_TROOP_TRAINING_AREA.topLeft(),
+                CommonGameAreas.RALLY_TROOP_TRAINING_AREA.bottomRight(),
+                85);
+        if (training != null && training.isFound()) {
+            return true;
+        }
+        ImageSearchResultData deploy = locateJoinDeploy(frame);
+        return deploy != null && deploy.isFound();
+    }
+
+    private ImageSearchResultData locateJoinDeploy(RawImageData frame) {
+        if (frame == null) {
+            return ImageSearchResultData.miss();
+        }
+        return emuManager.locatePattern(
+                EMULATOR_NUMBER,
+                frame,
+                BEAR_DEPLOY_BUTTON,
+                CommonGameAreas.BEAR_JOIN_DEPLOY_AREA.topLeft(),
+                CommonGameAreas.BEAR_JOIN_DEPLOY_AREA.bottomRight(),
+                90);
     }
 
     private void abortJoinFormationScreen() {

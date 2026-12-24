@@ -15,18 +15,16 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 
 import dev.frostguard.api.configs.TemplatesEnum;
+import dev.frostguard.api.domain.AreaData;
 import dev.frostguard.api.domain.ImageSearchResultData;
-import dev.frostguard.api.domain.PointData;
 import dev.frostguard.api.domain.RawImageData;
+import dev.frostguard.engine.nav.CommonGameAreas;
+import dev.frostguard.engine.nav.CommonOCRSettings;
 import dev.frostguard.vision.match.OpenCvPatternLocator;
 import dev.frostguard.vision.ocr.OcrEngine;
 import dev.frostguard.vision.ocr.OcrException;
-import dev.frostguard.engine.nav.CommonOCRSettings;
 
 class BearJoinPlusFrameTest {
-
-    private static final PointData ORIGIN = new PointData(0, 0);
-    private static final PointData FULL = new PointData(720, 1280);
 
     @BeforeAll
     static void loadNative() throws Exception {
@@ -59,6 +57,19 @@ class BearJoinPlusFrameTest {
     }
 
     @Test
+    void measuredPlusColumnStillFindsTheSavedGreenAndGreyButtons() throws Exception {
+        AreaData plusArea = CommonGameAreas.ALLIANCE_WAR_JOIN_PLUS_AREA;
+        ImageSearchResultData green = firstPlus(load("bearhunt/war-green-plus.png"));
+        ImageSearchResultData grey = firstPlus(load("bearhunt/war-grey-plus.png"));
+        assertTrue(green.isFound(), "green + should match inside the measured column");
+        assertTrue(grey.isFound(), "grey + should match inside the measured column");
+        assertTrue(green.getPoint().getX() >= plusArea.topLeft().getX()
+                && green.getPoint().getX() <= plusArea.bottomRight().getX());
+        assertTrue(grey.getPoint().getX() >= plusArea.topLeft().getX()
+                && grey.getPoint().getX() <= plusArea.bottomRight().getX());
+    }
+
+    @Test
     void readsTroopFillFromGreenRallyCard() throws Exception, OcrException {
         RawImageData frame = load("bearhunt/war-green-plus.png");
         ImageSearchResultData match = firstPlus(frame);
@@ -74,11 +85,12 @@ class BearJoinPlusFrameTest {
     }
 
     private static ImageSearchResultData firstPlus(RawImageData frame) {
+        AreaData plusArea = CommonGameAreas.ALLIANCE_WAR_JOIN_PLUS_AREA;
         List<ImageSearchResultData> hits = OpenCvPatternLocator.locateAllPatterns(
                 frame,
                 TemplatesEnum.BEAR_JOIN_PLUS_ICON.getTemplate(),
-                ORIGIN,
-                FULL,
+                plusArea.topLeft(),
+                plusArea.bottomRight(),
                 90,
                 8);
         if (hits == null || hits.isEmpty()) {

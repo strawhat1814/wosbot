@@ -63,6 +63,12 @@ class BearJoinCandidateSelectorTest {
     }
 
     @Test
+    void skipsTroopOcrWhenOnlyOneGreenPlusIsVisible() {
+        assertFalse(BearJoinCandidateSelector.shouldReadTroopFills(1));
+        assertTrue(BearJoinCandidateSelector.shouldReadTroopFills(2));
+    }
+
+    @Test
     void readsLowerFillsOnlyWhenTheTopRallyCannotHoldTheJoinMarch() {
         BearJoinCandidateSelector.Candidate roomyTop = candidate(
                 ImageSearchResultData.hit(640, 390, 99), 200_000, 1_000_000);

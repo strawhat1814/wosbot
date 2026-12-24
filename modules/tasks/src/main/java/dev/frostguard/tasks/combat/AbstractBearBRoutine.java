@@ -22,8 +22,10 @@ import static dev.frostguard.api.configs.TemplatesEnum.MARCHES_AREA_RECALL_BUTTO
 import static dev.frostguard.api.configs.TemplatesEnum.MARCHES_AREA_SPEEDUP_BUTTON;
 import static dev.frostguard.api.configs.TemplatesEnum.MARCHES_AREA_VIEW_BUTTON;
 import static dev.frostguard.api.configs.TemplatesEnum.RALLY_HOLD_BUTTON;
+import static dev.frostguard.api.configs.TemplatesEnum.RALLY_TROOP_TRAINING_BUTTON;
 
 import java.awt.Color;
+import java.awt.image.BufferedImage;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDateTime;
@@ -64,6 +66,7 @@ import dev.frostguard.engine.service.ScheduleService;
 import dev.frostguard.engine.service.StatisticsService;
 import dev.frostguard.engine.service.TelegramBotService;
 import dev.frostguard.vision.convert.GameTimeUtils;
+import dev.frostguard.vision.convert.ImageConverter;
 import dev.frostguard.vision.convert.RegexNumberParser;
 import dev.frostguard.vision.ocr.OcrEngine;
 import dev.frostguard.vision.ocr.OcrException;
@@ -82,6 +85,11 @@ abstract class AbstractBearBRoutine extends DelayedTask {
     private static final int INSIDE_RETRY_SECONDS = 20;
     private static final int WAR_TITLE_THRESHOLD = 90;
     private static final int WAR_TITLE_RETRIES = 2;
+    private static final int JOIN_TRAINING_THRESHOLD = 85;
+    private static final int JOIN_DEPLOY_THRESHOLD = 90;
+    private static final long JOIN_POLL_INTERVAL_MS = 50L;
+    private static final long JOIN_FORMATION_POLL_TIMEOUT_MS = 900L;
+    private static final long JOIN_CONFIRM_POLL_TIMEOUT_MS = 800L;
     // After Solo→Rally the first capture can still be the old list; one extra
     // frame is enough for the Rally tab to paint without a timed wait.
     private static final int POST_REFRESH_SCAN_FRAMES = 2;
@@ -438,7 +446,7 @@ abstract class AbstractBearBRoutine extends DelayedTask {
         int selectedFlag = resolveNextJoinFlag();
         logInfo(logLine("Joining rally with flag #" + selectedFlag + " (rotation: " + joinFlags + ")"));
         tapInside(plusIcon.getPoint(), plusIcon.getPoint(), 1, 100);
-        sleepTask(300);
+        pollJoinFormationFrame();
 
         if (!marchHelper.selectFlag(selectedFlag)) {
             // Leave the formation sheet only; Solo→Rally will try the next list row.
@@ -449,31 +457,28 @@ abstract class AbstractBearBRoutine extends DelayedTask {
             sleepTask(300);
             return JoinAttemptResult.SOFT_FAIL;
         }
-        if (deploymentHelper.hasNoDeployableTroops()) {
+
+        RawImageData formation = pollJoinFormationFrame();
+        if (formation == null) {
+            formation = emuManager.captureScreen(EMULATOR_NUMBER);
+        }
+        if (deploymentHelper.hasNoDeployableTroops(formation)) {
             logWarning(logLine("No deployable troops on join formation; aborting"));
             abortJoinFormationScreen();
             return JoinAttemptResult.SOFT_FAIL;
         }
-        if (deploymentHelper.isDeployCostRed()) {
-            logWarning(logLine("Deploy stamina cost is red; aborting join"));
-            abortJoinFormationScreen();
-            return JoinAttemptResult.SOFT_FAIL;
-        }
 
-        ImageSearchResultData deploy = templateSearchHelper.locatePattern(
-                BEAR_DEPLOY_BUTTON,
-                SearchConfig.builder().withThreshold(90).withMaxAttempts(TEMPLATE_RETRIES_MAX).build());
-        if (!deploy.isFound()) {
+        ImageSearchResultData deploy = locateJoinDeploy(formation);
+        if (deploy == null || !deploy.isFound()) {
             logWarning(logLine("Deploy button not detected after selecting flag."));
             abortJoinFormationScreen();
             return JoinAttemptResult.SOFT_FAIL;
         }
         tapInside(deploy);
-        sleepTask(350);
 
         // A successful join returns to the War list. Deploy disappearing alone is
         // not enough: that also happens when War is closed onto World.
-        if (isAllianceWarUiOpen()) {
+        if (pollJoinConfirmed()) {
             logInfo(logLine("Rally join confirmed by War title after Deploy"));
             return JoinAttemptResult.JOINED;
         }
@@ -487,10 +492,8 @@ abstract class AbstractBearBRoutine extends DelayedTask {
             abortJoinFormationScreen();
             return JoinAttemptResult.SOFT_FAIL;
         }
-        ImageSearchResultData stillDeploy = templateSearchHelper.locatePattern(
-                BEAR_DEPLOY_BUTTON,
-                SearchConfig.builder().withThreshold(90).withMaxAttempts(1).build());
-        if (stillDeploy.isFound()) {
+        ImageSearchResultData stillDeploy = locateJoinDeploy(emuManager.captureScreen(EMULATOR_NUMBER));
+        if (stillDeploy != null && stillDeploy.isFound()) {
             logWarning(logLine("Deploy still present after tap — rally likely filled; aborting to try another"));
             abortJoinFormationScreen();
             return JoinAttemptResult.SOFT_FAIL;
@@ -545,10 +548,8 @@ abstract class AbstractBearBRoutine extends DelayedTask {
         sleepTask(300);
         // Dialog-on-formation: first Back closed the dialog only. One more Back
         // still lands on the War list. Never press a third / unconditional second.
-        ImageSearchResultData stillDeploy = templateSearchHelper.locatePattern(
-                BEAR_DEPLOY_BUTTON,
-                SearchConfig.builder().withThreshold(90).withMaxAttempts(1).build());
-        if (stillDeploy.isFound()) {
+        ImageSearchResultData stillDeploy = locateJoinDeploy(emuManager.captureScreen(EMULATOR_NUMBER));
+        if (stillDeploy != null && stillDeploy.isFound()) {
             pressBack();
             sleepTask(300);
         }
@@ -792,24 +793,90 @@ abstract class AbstractBearBRoutine extends DelayedTask {
     }
 
     /**
+     * Wait until Troop Training or Deploy paints. A timeout still continues:
+     * flag selection has its own empty-strip retry.
+     */
+    private RawImageData pollJoinFormationFrame() {
+        long deadline = System.currentTimeMillis() + JOIN_FORMATION_POLL_TIMEOUT_MS;
+        RawImageData last = null;
+        while (true) {
+            checkPreemption();
+            last = emuManager.captureScreen(EMULATOR_NUMBER);
+            if (isJoinFormationReady(last) || System.currentTimeMillis() >= deadline) {
+                return last;
+            }
+            sleepTask(JOIN_POLL_INTERVAL_MS);
+        }
+    }
+
+    private boolean pollJoinConfirmed() {
+        long deadline = System.currentTimeMillis() + JOIN_CONFIRM_POLL_TIMEOUT_MS;
+        while (true) {
+            checkPreemption();
+            RawImageData frame = emuManager.captureScreen(EMULATOR_NUMBER);
+            if (isAllianceWarUiOpen(frame)) {
+                return true;
+            }
+            if (System.currentTimeMillis() >= deadline) {
+                return false;
+            }
+            sleepTask(JOIN_POLL_INTERVAL_MS);
+        }
+    }
+
+    private boolean isJoinFormationReady(RawImageData frame) {
+        if (frame == null) {
+            return false;
+        }
+        ImageSearchResultData training = emuManager.locatePattern(
+                EMULATOR_NUMBER,
+                frame,
+                RALLY_TROOP_TRAINING_BUTTON,
+                CommonGameAreas.RALLY_TROOP_TRAINING_AREA.topLeft(),
+                CommonGameAreas.RALLY_TROOP_TRAINING_AREA.bottomRight(),
+                JOIN_TRAINING_THRESHOLD);
+        if (training != null && training.isFound()) {
+            return true;
+        }
+        ImageSearchResultData deploy = locateJoinDeploy(frame);
+        return deploy != null && deploy.isFound();
+    }
+
+    private ImageSearchResultData locateJoinDeploy(RawImageData frame) {
+        if (frame == null) {
+            return ImageSearchResultData.miss();
+        }
+        return emuManager.locatePattern(
+                EMULATOR_NUMBER,
+                frame,
+                BEAR_DEPLOY_BUTTON,
+                CommonGameAreas.BEAR_JOIN_DEPLOY_AREA.topLeft(),
+                CommonGameAreas.BEAR_JOIN_DEPLOY_AREA.bottomRight(),
+                JOIN_DEPLOY_THRESHOLD);
+    }
+
+    /**
      * Keep only green {@code +} rows, then skip a top rally that cannot hold
      * the 120,000-troop join when a lower green {@code +} is visible.
      */
     private ImageSearchResultData findJoinableGreenPlus(RawImageData frame) {
+        AreaData plusArea = CommonGameAreas.ALLIANCE_WAR_JOIN_PLUS_AREA;
         List<ImageSearchResultData> matches = emuManager.locateAllPatterns(
                 EMULATOR_NUMBER,
                 frame,
                 BEAR_JOIN_PLUS_ICON,
-                new PointData(0, 0),
-                new PointData(720, 1280),
+                plusArea.topLeft(),
+                plusArea.bottomRight(),
                 90,
                 8);
         if (matches == null || matches.isEmpty()) {
             return null;
         }
+        BufferedImage colour = ImageConverter.toBufferedImage(frame);
         List<ImageSearchResultData> greens = new ArrayList<>();
         for (ImageSearchResultData match : matches) {
-            if (BearJoinPlusGate.isJoinableGreen(frame, match)) {
+            if (match != null && match.isFound() && match.hasMatchedArea()
+                    && BearJoinPlusGate.isJoinableGreen(colour, match.getMatchedArea())) {
                 greens.add(match);
             }
         }
@@ -817,6 +884,9 @@ abstract class AbstractBearBRoutine extends DelayedTask {
             return null;
         }
         greens.sort((left, right) -> Integer.compare(left.getPoint().row(), right.getPoint().row()));
+        if (!BearJoinCandidateSelector.shouldReadTroopFills(greens.size())) {
+            return greens.get(0);
+        }
         BearJoinCandidateSelector.Candidate top = new BearJoinCandidateSelector.Candidate(
                 greens.get(0), readTroopFill(frame, greens.get(0)));
         List<BearJoinCandidateSelector.Candidate> candidates = new ArrayList<>();

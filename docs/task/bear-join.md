@@ -17,17 +17,30 @@ A grey or already-joined blue `+` is not joinable. The plus template still
 matches a live grey `+` at threshold 90, so joinability is decided by vivid-green
 pixels on the matched button. Saved frames: a green `+` is accepted; a grey `+`
 matches the template and is rejected; a blue already-joined `+` is not a target.
+The `+` search uses the measured column `590,160–690,1120`. Saved War frames
+place the button at x=611–670 with the template match at `(622, 372)`. Those
+fixtures show only the first card, so the list y stays between the Rally tabs
+and Auto-Join.
 
-Troop used/max is read from the same captured frame. Join marches are 120,000
-troops. If the top green rally has less than 120,000 room and a lower green `+`
-is visible, Join skips the top row and takes the lower one. A high-fill rally
-still joins when 120,000 troops fit. The next pass looks back at the skipped
-row. Unreadable troop OCR keeps top-first order. A listed max below 120,000 is
-treated as unreadable: a live misread such as `200/740` is not a Bear rally
-capacity. If every visible green `+` has a readable fill below 120,000 room,
-Join still taps the top row and attempts Deploy. Slot count is not the skip
-signal: a rally can be troop-full with free slots, and that state already greys
-the `+`.
+Troop used/max is read from the same captured frame, and the frame is converted
+once for the green-pixel gate. A lone green `+` skips troop OCR. Join marches
+are 120,000 troops. If the top green rally has less than 120,000 room and a
+lower green `+` is visible, Join skips the top row and takes the lower one. A
+high-fill rally still joins when 120,000 troops fit. The next pass looks back
+at the skipped row. Unreadable troop OCR keeps top-first order. A listed max
+below 120,000 is treated as unreadable: a live misread such as `200/740` is
+not a Bear rally capacity. If every visible green `+` has a readable fill
+below 120,000 room, Join still taps the top row and attempts Deploy. Slot count
+is not the skip signal: a rally can be troop-full with free slots, and that
+state already greys the `+`.
+
+After the `+` tap, Join polls until Troop Training or Deploy is visible, then
+selects the flag. After the flag, one formation frame is enough to check troops
+once and to search Deploy. Join does not spend stamina, so the red-cost check
+is skipped. Deploy is searched in `460,1160–640,1279`: saved join-formation
+frames match `bearDeployButton.png` at `(493, 1196)`, to the right of the left
+Equalize bar. After Deploy, Join polls for the War title with an 800 ms timeout
+instead of a blind 350 ms wait.
 
 Solo→Rally taps require the Alliance War title (`allianceWarTitle.png`). The
 home War icon is also visible on World, so a missing icon is not proof that War

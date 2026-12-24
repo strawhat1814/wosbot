@@ -42,6 +42,11 @@ final class BearJoinCandidateSelector {
         return topFirst.get(0).plus();
     }
 
+    /** A lone green {@code +} is joined without a troop read. */
+    static boolean shouldReadTroopFills(int greenCount) {
+        return greenCount > 1;
+    }
+
     /**
      * Lower rows need a troop read only when the top green rally is readable
      * and cannot hold the join march. Unreadable top OCR stays top-first.
