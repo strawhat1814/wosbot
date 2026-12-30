@@ -14,6 +14,16 @@ class TemplatesEnumTest {
     }
 
     @Test
+    void mapsArenaSidebarIconsToShippedAssetNames() {
+        assertEquals(
+                "/templates/sidebar/dailyArena.png",
+                TemplatesEnum.SIDEBAR_DAILY_ARENA.resourcePath());
+        assertEquals(
+                "/templates/sidebar/dailyArena3.png",
+                TemplatesEnum.SIDEBAR_DAILY_ARENA_3.resourcePath());
+    }
+
+    @Test
     void mapsAllianceWarTitleToShippedAssetName() {
         assertEquals(
                 "/templates/alliance/allianceWarTitle.png",

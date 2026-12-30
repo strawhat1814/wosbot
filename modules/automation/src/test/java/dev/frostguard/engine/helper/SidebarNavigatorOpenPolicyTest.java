@@ -82,9 +82,20 @@ class SidebarNavigatorOpenPolicyTest {
     }
 
     @Test
+    void arenaFallsBackFromTheShieldIconToTheCrossedSwordsIcon() {
+        TemplatesEnum[] icons = SidebarDestination.ARENA.rowIcons();
+        assertEquals(TemplatesEnum.SIDEBAR_DAILY_ARENA, icons[0]);
+        assertEquals(TemplatesEnum.SIDEBAR_DAILY_ARENA_3, icons[1]);
+        assertEquals(2, icons.length);
+    }
+
+    @Test
     void everyDestinationUsesARealLeftIconRatherThanTheSharedGoArrow() {
         for (SidebarDestination destination : SidebarDestination.values()) {
             assertNotEquals(TemplatesEnum.GAME_HOME_SHORTCUTS_GO, destination.rowIcon(), destination.name());
+            for (TemplatesEnum icon : destination.rowIcons()) {
+                assertNotEquals(TemplatesEnum.GAME_HOME_SHORTCUTS_GO, icon, destination.name());
+            }
             assertTrue(destination.actions().length > 0, destination.name());
         }
     }

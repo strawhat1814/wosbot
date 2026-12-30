@@ -2,7 +2,10 @@
 
 `ArenaRoutine` automates challenge attacks only. It does not open, replace, or
 otherwise manage the Arena defense formation. Navigation opens the Daily sidebar
-row from `templates/sidebar/dailyArena.png`.
+row from `templates/sidebar/dailyArena.png`, then falls back to
+`templates/sidebar/dailyArena3.png` when the shield crop misses. The two crops
+cover the weekly Exploration shield and the crossed-swords icon captured on
+30 December 2026.
 
 Arena starts at the configured UTC time plus at most two minutes. That start is
 never moved past the window cutoff. A restored schedule outside that band is

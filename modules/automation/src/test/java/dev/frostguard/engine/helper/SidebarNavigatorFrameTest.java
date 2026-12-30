@@ -44,6 +44,18 @@ class SidebarNavigatorFrameTest {
         byte[] frame = resource("/navigation/sidebar-arena-20261224/daily-top.png");
 
         assertDestination(frame, TemplatesEnum.SIDEBAR_DAILY_ARENA, 42, 372);
+        assertMiss(frame, TemplatesEnum.SIDEBAR_DAILY_ARENA_3);
+        assertRowAction(frame, SidebarDestination.ARENA, SidebarRowAction.GO);
+    }
+
+    @Test
+    void detectsAlternateArenaIconInTheDecemberWorldDailyFrame() throws IOException {
+        byte[] frame = resource("/navigation/sidebar-arena-20261230/daily-top.png");
+
+        assertMiss(frame, TemplatesEnum.SIDEBAR_DAILY_ARENA);
+        ImageSearchResultData hit = locate(frame, TemplatesEnum.SIDEBAR_DAILY_ARENA_3,
+                CommonGameAreas.SIDEBAR_ROW_ICON_COLUMN);
+        assertTrue(hit.isFound(), () -> "Expected alternate Arena icon, best=" + hit);
         assertRowAction(frame, SidebarDestination.ARENA, SidebarRowAction.GO);
     }
 
@@ -160,9 +172,16 @@ class SidebarNavigatorFrameTest {
     }
 
     private void assertRowAction(byte[] frame, SidebarDestination destination, SidebarRowAction action) {
-        ImageSearchResultData icon = locate(frame, destination.rowIcon(), CommonGameAreas.SIDEBAR_ROW_ICON_COLUMN);
-        assertTrue(icon.isFound(), () -> "Missing row icon for " + destination);
-        AreaData rowActionArea = SidebarNavigator.rowActionAreaFor(icon);
+        ImageSearchResultData icon = ImageSearchResultData.miss();
+        for (TemplatesEnum template : destination.rowIcons()) {
+            icon = locate(frame, template, CommonGameAreas.SIDEBAR_ROW_ICON_COLUMN);
+            if (icon.isFound()) {
+                break;
+            }
+        }
+        ImageSearchResultData locatedIcon = icon;
+        assertTrue(locatedIcon.isFound(), () -> "Missing row icon for " + destination);
+        AreaData rowActionArea = SidebarNavigator.rowActionAreaFor(locatedIcon);
         boolean found = false;
         for (TemplatesEnum template : action.templates()) {
             if (locate(frame, template, rowActionArea).isFound()) {
@@ -171,6 +190,11 @@ class SidebarNavigatorFrameTest {
             }
         }
         assertTrue(found, () -> "Missing " + action + " in row " + destination);
+    }
+
+    private void assertMiss(byte[] frame, TemplatesEnum template) {
+        ImageSearchResultData hit = locate(frame, template, CommonGameAreas.SIDEBAR_ROW_ICON_COLUMN);
+        assertFalse(hit.isFound(), () -> template + " should miss, best=" + hit);
     }
 
     private ImageSearchResultData locate(byte[] frame, TemplatesEnum template, AreaData area) {

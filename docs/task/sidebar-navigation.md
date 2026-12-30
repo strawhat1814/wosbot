@@ -79,8 +79,11 @@ Saved evidence lives under
 Crystal Laboratory frame lives under `sidebar-update-20260912`. It proves that Crystal Laboratory
 is a Daily destination with its own stable cube icon and a row-relative Go action, replacing the
 old Lancer-icon/fixed-coordinate route. A sanitized December 2026 Daily frame lives under
-`sidebar-arena-20261224` and is the current Arena icon evidence: the live shield still sits at the
-top of Daily, but the older August frames no longer reach the 88 row-icon threshold. The evidence
+`sidebar-arena-20261224` and records the shield Arena icon at the top of Daily.
+A sanitized 30 December 2026 Daily frame lives under `sidebar-arena-20261230`
+and records the alternate crossed-swords Arena icon. Arena navigation tries
+`dailyArena.png` first and `dailyArena3.png` second. Older August frames no
+longer reach the 88 row-icon threshold for the December shield crop. The evidence
 covers City, Wilderness, multiple Daily positions, notification and non-notification Go actions,
 Claim, the active-tab classifier, Research Center, Arena, Pet Adventure, Land of Heroes, Life
 Essence, and the dynamic shift caused by hiding completed rows. Other destinations must not be

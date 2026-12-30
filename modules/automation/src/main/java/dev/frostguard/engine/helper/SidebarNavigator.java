@@ -349,9 +349,20 @@ public final class SidebarNavigator {
     }
 
     private ImageSearchResultData locateRowIcon(SidebarDestination destination, RawImageData frame) {
-        return emu.locatePattern(device, frame, destination.rowIcon(),
-                CommonGameAreas.SIDEBAR_ROW_ICON_COLUMN.topLeft(),
-                CommonGameAreas.SIDEBAR_ROW_ICON_COLUMN.bottomRight(), ROW_ICON_THRESHOLD);
+        ImageSearchResultData miss = ImageSearchResultData.miss();
+        for (TemplatesEnum icon : destination.rowIcons()) {
+            ImageSearchResultData hit = emu.locatePattern(device, frame, icon,
+                    CommonGameAreas.SIDEBAR_ROW_ICON_COLUMN.topLeft(),
+                    CommonGameAreas.SIDEBAR_ROW_ICON_COLUMN.bottomRight(), ROW_ICON_THRESHOLD);
+            if (hit.isFound()) {
+                if (icon != destination.rowIcon()) {
+                    log.debug("Sidebar fallback icon matched: " + destination + " template=" + icon);
+                }
+                return hit;
+            }
+            miss = hit;
+        }
+        return miss;
     }
 
     private ImageSearchResultData locateRowAction(SidebarDestination destination, AreaData area,

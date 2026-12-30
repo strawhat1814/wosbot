@@ -6,7 +6,10 @@ import dev.frostguard.api.configs.TemplatesEnum;
 public enum SidebarDestination {
     RESEARCH_CENTER(SidebarSection.CITY, TemplatesEnum.GAME_HOME_SHORTCUTS_RESEARCH_CENTER,
             SidebarRowAction.GO),
-    ARENA(SidebarSection.DAILY, TemplatesEnum.SIDEBAR_DAILY_ARENA, SidebarRowAction.GO),
+    ARENA(SidebarSection.DAILY, new TemplatesEnum[] {
+            TemplatesEnum.SIDEBAR_DAILY_ARENA,
+            TemplatesEnum.SIDEBAR_DAILY_ARENA_3
+    }, SidebarRowAction.GO),
     PET_ADVENTURE(SidebarSection.DAILY, TemplatesEnum.SIDEBAR_DAILY_PET_ADVENTURE,
             SidebarRowAction.GO),
     LAND_OF_HEROES(SidebarSection.DAILY, TemplatesEnum.SIDEBAR_DAILY_LAND_OF_HEROES,
@@ -27,13 +30,17 @@ public enum SidebarDestination {
             SidebarRowAction.GO);
 
     private final SidebarSection section;
-    private final TemplatesEnum rowIcon;
+    private final TemplatesEnum[] rowIcons;
     private final OpeningPolicy openingPolicy;
     private final ScanPolicy scanPolicy;
     private final SidebarRowAction[] actions;
 
     SidebarDestination(SidebarSection section, TemplatesEnum rowIcon, SidebarRowAction... actions) {
         this(section, rowIcon, OpeningPolicy.SIDEBAR_ACTION, ScanPolicy.FROM_TOP, actions);
+    }
+
+    SidebarDestination(SidebarSection section, TemplatesEnum[] rowIcons, SidebarRowAction... actions) {
+        this(section, rowIcons, OpeningPolicy.SIDEBAR_ACTION, ScanPolicy.FROM_TOP, actions);
     }
 
     SidebarDestination(SidebarSection section, TemplatesEnum rowIcon, ScanPolicy scanPolicy,
@@ -49,8 +56,14 @@ public enum SidebarDestination {
     SidebarDestination(SidebarSection section, TemplatesEnum rowIcon,
                        OpeningPolicy openingPolicy, ScanPolicy scanPolicy,
                        SidebarRowAction... actions) {
+        this(section, new TemplatesEnum[] { rowIcon }, openingPolicy, scanPolicy, actions);
+    }
+
+    SidebarDestination(SidebarSection section, TemplatesEnum[] rowIcons,
+                       OpeningPolicy openingPolicy, ScanPolicy scanPolicy,
+                       SidebarRowAction... actions) {
         this.section = section;
-        this.rowIcon = rowIcon;
+        this.rowIcons = rowIcons.clone();
         this.openingPolicy = openingPolicy;
         this.scanPolicy = scanPolicy;
         this.actions = actions.clone();
@@ -61,7 +74,12 @@ public enum SidebarDestination {
     }
 
     public TemplatesEnum rowIcon() {
-        return rowIcon;
+        return rowIcons[0];
+    }
+
+    /** Alternate row icons tried in order after the primary template misses. */
+    public TemplatesEnum[] rowIcons() {
+        return rowIcons.clone();
     }
 
     /** Describes how the destination is opened after its sidebar row is validated. */
