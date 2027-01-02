@@ -748,6 +748,7 @@ abstract class AbstractBearBRoutine extends DelayedTask {
         }
         logInfo(logLine("Refreshing War list via Solo→Rally tabs"));
         tapInside(CommonGameAreas.ALLIANCE_WAR_SOLO_TAB);
+        sleepTask(BearJoinIdleBackoff.soloToRallyDelayMs(ThreadLocalRandom.current().nextDouble()));
         tapInside(CommonGameAreas.ALLIANCE_WAR_RALLY_TAB);
         return true;
     }

@@ -4,7 +4,9 @@ Mode B Join stays on Alliance War and taps a green `+`. A configured preset flag
 is required before Deploy. After a confirmed join, the next visible green `+` is
 used immediately. Solo→Rally refresh runs only when no green `+` remains, or
 after a soft fail. When the join scan just proved the War title, Solo and Rally
-are tapped immediately with no second title capture. The next captured frame
+are tapped with no second title capture. A 200–300 ms pause separates the two
+taps: in live logs, taps under 60 ms apart rarely surfaced a rally, while
+100–250 ms gaps did far more often. The next captured frame
 proves the War title and searches for a green `+` together. If that first frame
 still shows the old list, one more capture covers the Rally tab paint. A soft
 fail still re-proves the title before the tab taps, because a formation abort

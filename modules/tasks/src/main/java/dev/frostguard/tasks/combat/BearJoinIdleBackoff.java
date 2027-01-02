@@ -12,8 +12,17 @@ final class BearJoinIdleBackoff {
     static final long MARCH_QUEUE_FULL_MIN_MS = 5_000L;
     static final long MARCH_QUEUE_FULL_MAX_MS = 8_000L;
     static final int EMPTY_REFRESH_RAMP_STEPS = 5;
+    // Live logs: tab taps under 60 ms apart rarely surfaced a rally, while
+    // 100-250 ms gaps did far more often. The game needs time to leave Rally.
+    static final long SOLO_TO_RALLY_MIN_MS = 200L;
+    static final long SOLO_TO_RALLY_MAX_MS = 300L;
 
     private BearJoinIdleBackoff() {
+    }
+
+    static long soloToRallyDelayMs(double jitter01) {
+        long span = SOLO_TO_RALLY_MAX_MS - SOLO_TO_RALLY_MIN_MS;
+        return SOLO_TO_RALLY_MIN_MS + Math.round(clamp01(jitter01) * span);
     }
 
     static long emptyRefreshDelayMs(int consecutiveEmptyRefreshes, double jitter01) {

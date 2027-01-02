@@ -43,6 +43,14 @@ class BearJoinIdleBackoffTest {
     }
 
     @Test
+    void soloToRallyPauseStaysBetweenTwoAndThreeHundredMilliseconds() {
+        assertEquals(200L, BearJoinIdleBackoff.soloToRallyDelayMs(0.0d));
+        assertEquals(250L, BearJoinIdleBackoff.soloToRallyDelayMs(0.5d));
+        assertEquals(300L, BearJoinIdleBackoff.soloToRallyDelayMs(1.0d));
+        assertEquals(300L, BearJoinIdleBackoff.soloToRallyDelayMs(4.0d));
+    }
+
+    @Test
     void noEmptyRefreshMeansNoSettleDelay() {
         assertEquals(0L, BearJoinIdleBackoff.emptyRefreshDelayMs(0, 0.5d));
     }
