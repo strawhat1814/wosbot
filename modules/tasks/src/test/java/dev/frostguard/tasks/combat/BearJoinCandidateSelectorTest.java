@@ -3,9 +3,13 @@ package dev.frostguard.tasks.combat;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.fail;
 
+import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 
 import org.junit.jupiter.api.Test;
@@ -14,104 +18,98 @@ import dev.frostguard.api.domain.ImageSearchResultData;
 
 class BearJoinCandidateSelectorTest {
 
+    private static final ImageSearchResultData TOP = ImageSearchResultData.hit(640, 390, 99);
+    private static final ImageSearchResultData LOWER = ImageSearchResultData.hit(640, 800, 99);
+    private static final Optional<BearRallyTroopFill.Fill> ROOMY = fill(200_000, 1_000_000);
+    private static final Optional<BearRallyTroopFill.Fill> TIGHT = fill(1_936_446, 1_964_856);
+
     @Test
-    void keepsTopFirstWhenTheTopRallyStillHasRoomForTheJoinMarch() {
-        ImageSearchResultData top = ImageSearchResultData.hit(640, 390, 99);
-        ImageSearchResultData lower = ImageSearchResultData.hit(640, 590, 99);
-        ImageSearchResultData chosen = BearJoinCandidateSelector.choose(List.of(
-                candidate(lower, 100_000, 1_000_000),
-                candidate(top, 200_000, 1_000_000)));
-        assertEquals(top, chosen);
+    void keepsTopFirstAndSkipsLowerOcrWhenTheTopRallyHasRoom() {
+        List<ImageSearchResultData> reads = new ArrayList<>();
+        BearJoinCandidateSelector.Selection selection = BearJoinCandidateSelector.select(
+                List.of(LOWER, TOP), false, plus -> {
+                    reads.add(plus);
+                    return ROOMY;
+                });
+        assertSame(TOP, selection.plus());
+        assertNull(selection.skipped());
+        assertEquals(List.of(TOP), reads);
+        assertFalse(BearJoinCandidateSelector.shouldScroll(selection, false));
     }
 
     @Test
     void keepsANinetyPercentTopRallyWhenOneHundredTwentyThousandStillFits() {
-        ImageSearchResultData top = ImageSearchResultData.hit(640, 390, 99);
-        ImageSearchResultData lower = ImageSearchResultData.hit(640, 590, 99);
-        ImageSearchResultData chosen = BearJoinCandidateSelector.choose(List.of(
-                candidate(top, 1_659_761, 1_842_260),
-                candidate(lower, 200_000, 1_000_000)));
-        assertEquals(top, chosen);
+        assertSame(TOP, select(false, fill(1_659_761, 1_842_260), ROOMY).plus());
     }
 
     @Test
     void skipsTopRallyWithoutRoomWhenALowerGreenPlusIsVisible() {
-        ImageSearchResultData top = ImageSearchResultData.hit(640, 390, 99);
-        ImageSearchResultData lower = ImageSearchResultData.hit(640, 590, 99);
-        ImageSearchResultData chosen = BearJoinCandidateSelector.choose(List.of(
-                candidate(top, 1_936_446, 1_964_856),
-                candidate(lower, 200_000, 1_000_000)));
-        assertEquals(lower, chosen);
+        BearJoinCandidateSelector.Selection selection = select(false, TIGHT, ROOMY);
+        assertSame(LOWER, selection.plus());
+        assertSame(TOP, selection.skipped().plus());
+        assertFalse(BearJoinCandidateSelector.shouldScroll(selection, false));
     }
 
     @Test
-    void joinsTheTopRallyWithoutRoomWhenItIsTheOnlyGreenPlus() {
-        ImageSearchResultData top = ImageSearchResultData.hit(640, 390, 99);
-        ImageSearchResultData chosen = BearJoinCandidateSelector.choose(List.of(
-                candidate(top, 1_936_446, 1_964_856)));
-        assertEquals(top, chosen);
+    void joinsALoneTopOfListRallyWithoutTroopOcr() {
+        BearJoinCandidateSelector.Selection selection = BearJoinCandidateSelector.select(
+                List.of(TOP), false, plus -> fail("lone + must not wait for OCR"));
+        assertSame(TOP, selection.plus());
     }
 
     @Test
-    void joinsTheTopRallyWhenEveryVisibleGreenPlusLacksJoinRoom() {
-        ImageSearchResultData top = ImageSearchResultData.hit(640, 390, 99);
-        ImageSearchResultData lower = ImageSearchResultData.hit(640, 590, 99);
-        ImageSearchResultData chosen = BearJoinCandidateSelector.choose(List.of(
-                candidate(top, 1_936_446, 1_964_856),
-                candidate(lower, 1_900_000, 1_980_000)));
-        assertEquals(top, chosen);
+    void scrollsOnceWhenEveryVisibleGreenPlusLacksJoinRoom() {
+        BearJoinCandidateSelector.Selection selection = select(false, TIGHT, TIGHT);
+        assertNull(selection.plus());
+        assertTrue(selection.allTight());
+        assertSame(TOP, selection.skipped().plus());
+        assertTrue(BearJoinCandidateSelector.shouldScroll(selection, false));
+        assertFalse(BearJoinCandidateSelector.shouldScroll(selection, true));
     }
 
     @Test
-    void skipsTroopOcrWhenOnlyOneGreenPlusIsVisible() {
-        assertFalse(BearJoinCandidateSelector.shouldReadTroopFills(1));
-        assertTrue(BearJoinCandidateSelector.shouldReadTroopFills(2));
+    void scrollsOnlyOnceWhenNoGreenPlusIsVisible() {
+        BearJoinCandidateSelector.Selection selection = BearJoinCandidateSelector.select(
+                List.of(), false, plus -> fail("nothing to read"));
+        assertNull(selection.plus());
+        assertFalse(selection.allTight());
+        assertTrue(BearJoinCandidateSelector.shouldScroll(selection, false));
+        assertFalse(BearJoinCandidateSelector.shouldScroll(selection, true));
     }
 
     @Test
-    void readsLowerFillsOnlyWhenTheTopRallyCannotHoldTheJoinMarch() {
-        BearJoinCandidateSelector.Candidate roomyTop = candidate(
-                ImageSearchResultData.hit(640, 390, 99), 200_000, 1_000_000);
-        BearJoinCandidateSelector.Candidate tightTop = candidate(
-                ImageSearchResultData.hit(640, 390, 99), 1_936_446, 1_964_856);
-        assertFalse(BearJoinCandidateSelector.shouldReadLowerFills(roomyTop, 2));
-        assertTrue(BearJoinCandidateSelector.shouldReadLowerFills(tightTop, 2));
-        assertFalse(BearJoinCandidateSelector.shouldReadLowerFills(tightTop, 1));
-        assertFalse(BearJoinCandidateSelector.shouldReadLowerFills(
-                new BearJoinCandidateSelector.Candidate(
-                        ImageSearchResultData.hit(640, 390, 99), Optional.empty()),
-                2));
+    void rejectsALoneTightRallyLeftVisibleAfterScrolling() {
+        BearJoinCandidateSelector.Selection selection = BearJoinCandidateSelector.select(
+                List.of(TOP), true, plus -> TIGHT);
+        assertNull(selection.plus());
+        assertTrue(selection.allTight());
+    }
+
+    @Test
+    void joinsTheRoomyRallyRevealedByScrolling() {
+        assertSame(LOWER, select(true, TIGHT, ROOMY).plus());
     }
 
     @Test
     void keepsTopFirstWhenTroopFillCannotBeRead() {
-        ImageSearchResultData top = ImageSearchResultData.hit(640, 390, 99);
-        ImageSearchResultData lower = ImageSearchResultData.hit(640, 590, 99);
-        ImageSearchResultData chosen = BearJoinCandidateSelector.choose(List.of(
-                new BearJoinCandidateSelector.Candidate(top, Optional.empty()),
-                candidate(lower, 200_000, 1_000_000)));
-        assertEquals(top, chosen);
+        assertSame(TOP, select(false, Optional.empty(), ROOMY).plus());
     }
 
     @Test
     void keepsTopFirstWhenTroopOcrReadsAnImpossibleCapacity() {
-        ImageSearchResultData top = ImageSearchResultData.hit(640, 390, 99);
-        ImageSearchResultData lower = ImageSearchResultData.hit(640, 590, 99);
-        ImageSearchResultData chosen = BearJoinCandidateSelector.choose(List.of(
-                new BearJoinCandidateSelector.Candidate(
-                        top, BearRallyTroopFill.parse("200/740")),
-                candidate(lower, 200_000, 1_000_000)));
-        assertEquals(top, chosen);
+        assertSame(TOP, select(false, BearRallyTroopFill.parse("200/740"), ROOMY).plus());
     }
 
-    @Test
-    void returnsNullWhenNoGreenCandidateRemains() {
-        assertNull(BearJoinCandidateSelector.choose(List.of()));
+    private static BearJoinCandidateSelector.Selection select(
+            boolean scrolled,
+            Optional<BearRallyTroopFill.Fill> top,
+            Optional<BearRallyTroopFill.Fill> lower) {
+        Map<Integer, Optional<BearRallyTroopFill.Fill>> fills = Map.of(390, top, 800, lower);
+        return BearJoinCandidateSelector.select(
+                List.of(LOWER, TOP), scrolled, plus -> fills.get(plus.getPoint().row()));
     }
 
-    private static BearJoinCandidateSelector.Candidate candidate(
-            ImageSearchResultData plus, int current, int max) {
-        return new BearJoinCandidateSelector.Candidate(
-                plus, Optional.of(new BearRallyTroopFill.Fill(current, max)));
+    private static Optional<BearRallyTroopFill.Fill> fill(int current, int max) {
+        return Optional.of(new BearRallyTroopFill.Fill(current, max));
     }
 }

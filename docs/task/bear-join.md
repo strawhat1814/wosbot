@@ -2,8 +2,11 @@
 
 Mode B Join stays on Alliance War and taps a green `+`. A configured preset flag
 is required before Deploy. After a confirmed join, the next visible green `+` is
-used immediately. Solo→Rally refresh runs only when no green `+` remains, or
-after a soft fail. When the join scan just proved the War title, Solo and Rally
+used immediately. When no usable green `+` remains, Join scrolls down once by
+about one card (live `+` rows sit near y=390 and y=800) and looks again. If that
+finds nothing, or after a soft fail, Solo→Rally refresh runs. The list is not
+scrolled a second time before that refresh, which is assumed to return it to the
+top; neither the drag distance nor that reset is live-verified yet. When the join scan just proved the War title, Solo and Rally
 are tapped with no second title capture. A 200–300 ms pause separates the two
 taps: in live logs, taps under 60 ms apart rarely surfaced a rally, while
 100–250 ms gaps did far more often. The next captured frame
@@ -25,14 +28,16 @@ fixtures show only the first card, so the list y stays between the Rally tabs
 and Auto-Join.
 
 Troop used/max is read from the same captured frame, and the frame is converted
-once for the green-pixel gate. A lone green `+` skips troop OCR. Join marches
+once for the green-pixel gate. A lone green `+` skips troop OCR unless the list
+is scrolled, where it may be a tight rally already passed over. Join marches
 are 120,000 troops. If the top green rally has less than 120,000 room and a
 lower green `+` is visible, Join skips the top row and takes the lower one. A
 high-fill rally still joins when 120,000 troops fit. The next pass looks back
 at the skipped row. Unreadable troop OCR keeps top-first order. A listed max
 below 120,000 is treated as unreadable: a live misread such as `200/740` is
 not a Bear rally capacity. If every visible green `+` has a readable fill
-below 120,000 room, Join still taps the top row and attempts Deploy. Slot count
+below 120,000 room, Join scrolls once and then refreshes without joining a
+tight rally. Slot count
 is not the skip signal: a rally can be troop-full with free slots, and that
 state already greys the `+`.
 

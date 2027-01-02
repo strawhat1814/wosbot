@@ -235,6 +235,11 @@ public final class CommonGameAreas {
     // saved fixtures show only the first card, so the column x is measured and
     // the list y stays wide enough for lower rows.
     public static final AreaData ALLIANCE_WAR_JOIN_PLUS_AREA       = region(590, 160, 690, 1120);
+    // Live join taps put consecutive + buttons about 405 px apart (y≈390, 800),
+    // so one card of travel reveals the third. x stays on the target panel,
+    // clear of the + column.
+    public static final PointData ALLIANCE_WAR_SCROLL_FROM         = point(130, 950);
+    public static final PointData ALLIANCE_WAR_SCROLL_TO           = point(130, 550);
     public static final AreaData ALLIANCE_AUTOJOIN_MENU_BUTTON     = region(260, 1200, 450, 1240);
     public static final AreaData ALLIANCE_AUTOJOIN_DISABLE_BUTTON  = region(120, 1069, 249, 1122);
 

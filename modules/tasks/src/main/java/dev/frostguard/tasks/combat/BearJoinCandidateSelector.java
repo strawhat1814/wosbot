@@ -1,16 +1,18 @@
 package dev.frostguard.tasks.combat;
 
+import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Optional;
+import java.util.function.Function;
 
 import dev.frostguard.api.domain.ImageSearchResultData;
 
 /**
  * Alliance join order stays top-first among green {@code +} rows, except a
  * top rally without room for the 120,000-troop join is skipped when a lower
- * green {@code +} is visible. After that lower join, the next pass looks back
- * at the skipped row.
+ * green {@code +} is visible. When no visible rally has room, the caller
+ * scrolls once and then refreshes the list.
  */
 final class BearJoinCandidateSelector {
 
@@ -18,43 +20,50 @@ final class BearJoinCandidateSelector {
     }
 
     record Candidate(ImageSearchResultData plus, Optional<BearRallyTroopFill.Fill> fill) {
-    }
-
-    static ImageSearchResultData choose(List<Candidate> candidates) {
-        if (candidates == null || candidates.isEmpty()) {
-            return null;
+        boolean lacksRoom() {
+            return fill.isPresent() && !fill.get().hasRoomForJoin();
         }
-        List<Candidate> topFirst = candidates.stream()
-                .filter(candidate -> candidate.plus() != null && candidate.plus().isFound())
-                .sorted(Comparator.comparingInt(candidate -> candidate.plus().getPoint().row()))
-                .toList();
-        if (topFirst.isEmpty()) {
-            return null;
-        }
-        if (topFirst.size() == 1) {
-            return topFirst.get(0).plus();
-        }
-        for (Candidate candidate : topFirst) {
-            if (candidate.fill().isEmpty() || candidate.fill().get().hasRoomForJoin()) {
-                return candidate.plus();
-            }
-        }
-        return topFirst.get(0).plus();
-    }
-
-    /** A lone green {@code +} is joined without a troop read. */
-    static boolean shouldReadTroopFills(int greenCount) {
-        return greenCount > 1;
     }
 
     /**
-     * Lower rows need a troop read only when the top green rally is readable
-     * and cannot hold the join march. Unreadable top OCR stays top-first.
+     * @param plus chosen target, or null when this frame offers none
+     * @param skipped first rally passed over for lack of room, or null
+     * @param allTight true when green rallies exist but none has room
      */
-    static boolean shouldReadLowerFills(Candidate top, int greenCount) {
-        return greenCount > 1
-                && top != null
-                && top.fill().isPresent()
-                && !top.fill().get().hasRoomForJoin();
+    record Selection(ImageSearchResultData plus, Candidate skipped, boolean allTight) {
+    }
+
+    static Selection select(
+            List<ImageSearchResultData> greens,
+            boolean scrolled,
+            Function<ImageSearchResultData, Optional<BearRallyTroopFill.Fill>> fillReader) {
+        List<ImageSearchResultData> topFirst = new ArrayList<>(greens.stream()
+                .filter(plus -> plus != null && plus.isFound())
+                .toList());
+        topFirst.sort(Comparator.comparingInt(plus -> plus.getPoint().row()));
+        if (topFirst.isEmpty()) {
+            return new Selection(null, null, false);
+        }
+        // A lone + at the top of the list is joined at once. After a scroll the
+        // lone + may be a tight rally that was just passed over, so read it.
+        if (topFirst.size() == 1 && !scrolled) {
+            return new Selection(topFirst.get(0), null, false);
+        }
+        Candidate skipped = null;
+        for (ImageSearchResultData plus : topFirst) {
+            Candidate candidate = new Candidate(plus, fillReader.apply(plus));
+            if (!candidate.lacksRoom()) {
+                return new Selection(plus, skipped, false);
+            }
+            if (skipped == null) {
+                skipped = candidate;
+            }
+        }
+        return new Selection(null, skipped, true);
+    }
+
+    /** One short scroll per refreshed list; a second miss goes back to Solo→Rally. */
+    static boolean shouldScroll(Selection selection, boolean scrolled) {
+        return selection.plus() == null && !scrolled;
     }
 }
